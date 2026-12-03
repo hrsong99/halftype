@@ -9,3 +9,5 @@ Three options from Codex's built-in image tool. `generate.sh` sends `prompts.txt
 - **c, 잇 with a faded ㅅ.** The best idea, and correct Hangul: the syllable isn't finished yet. But it says nothing to someone who doesn't read Korean, and it's mush at 16 px.
 
 The menu-bar glyph, `menubar.svg`, is the same h drawn by hand, its arch at 38% opacity like the glass, because a template image has to be black and alpha at exact pixel sizes.
+
+`generate.sh` makes icon options with Codex's image tool; `build.sh d` rebuilds `Resources/` from option d. The window's `Mark` (Window.swift) draws `menubar.svg`'s paths by hand: change the logo, change it too.

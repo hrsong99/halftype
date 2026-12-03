@@ -104,3 +104,14 @@ W8. Models: Delete on a model you have and aren't using.
 ## Web fonts: about 2 minutes
 Open `docs/live-fonts/page.html` in ego lite and in Safari. In each field, click the end of its text and type a word.
 **The ghost is in the field's style (monospaced next to Menlo or Courier), the same size, on the same baseline, and a wrapped ghost's second line sits on the field's own line spacing.** The README there has what it looked like on 2026-11-11.
+
+## Running it as an agent, while John is away
+An agent can run most of this list itself.
+- Start only once John says he's away (a "yes" isn't that), and never type into an app he works in (T3 Code, chat apps): activating it focuses whatever draft he left open, and on 2026-11-15 the keys landed in his draft in another thread.
+- Start `build/<app>/Contents/MacOS/Halftype` from the shell: it inherits the terminal's Accessibility (a newly signed build's own grant needs Touch ID). Bring the host app forward, type with `scripts/live-keys.swift`, and `screencapture -x` the screen.
+- The first launch of a freshly built copy started this way sometimes shows no ghost at all (Tab types a tab): relaunch it and check a ghost shows before trusting the run. John updating through Sparkle didn't hit it (0.1.12).
+- Use a host you opened yourself. For a web field, a second ego lite with its own profile, raised with System Events `AXRaise` by its pid (field F is T3's composer):
+  `"/Applications/ego lite.app/Contents/MacOS/ego lite" --user-data-dir=<temp> --no-first-run --app=file://…/docs/live-fonts/page.html`
+- Motion: `screencapture -v -V <s> -x out.mov` records 60 fps, and `ffmpeg -vf "crop=…,tile=1x24"` makes a frame strip. Press Tab only while a ghost shows (stop mid-word, e.g. "…if you ha"), or it types a tab.
+- Modifier-only keys (⌃⌥ for the model card): post a `CGEvent` keyboard event with its `type` set to `.flagsChanged`, key codes 59 and 58.
+- Not codex-cu: it drives apps in the background, Halftype follows the frontmost one, its window shots miss the ghost panel, and a stuck `SkyComputerUseService` doubles every key (`pkill -f SkyComputerUseService`).
