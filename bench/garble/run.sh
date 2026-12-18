@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds Garble.swift against the llama.cpp Package.swift pins, fetches the public sentences, and runs each model in turn.
-#   bench/garble/run.sh dev|test [model.gguf ...] [-- key=value ...]     RUN_PREFIX: a one-model-at-a-time lock wrapper
+#   bench/garble/run.sh dev|test|<typed.jsonl> [model.gguf ...] [-- key=value ...]     RUN_PREFIX: a one-model-at-a-time lock wrapper
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(git -C "$here" rev-parse --show-toplevel)"
 work="${GARBLE_WORK:-$HOME/Library/Caches/halftype-garble}"; mkdir -p "$work"
@@ -15,8 +15,9 @@ if [ ! -f "$work/test.tsv" ]; then
     python3 -I "$here/text.py" "$work/tm1.json" "$work"
 fi
 swiftc -O -swift-version 5 -F "$fw" -framework llama -Xlinker -rpath -Xlinker "$fw" "$here/Garble.swift" -o "$work/garble"
-set="$1"; shift; models=()
+[ -n "${BUILD_ONLY:-}" ] && exit 0
+case "$1" in *.jsonl) set="$1";; *) set="$work/$1.tsv";; esac; shift; models=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do models+=("$1"); shift; done; [ $# -gt 0 ] && shift
 app="$HOME/Library/Application Support/Halftype"
 [ ${#models[@]} -gt 0 ] || models=("$app/Qwen3.5-0.8B-Q4_K_M.gguf" "$app/kanana-1.5-2.1b-base.Q4_K_M.gguf" "$app/gemma-4-E2B.Q4_K_M.gguf")
-for m in "${models[@]}"; do ${RUN_PREFIX:-} "$work/garble" "$m" "$work/$set.tsv" "$@"; done
+for m in "${models[@]}"; do ${RUN_PREFIX:-} "$work/garble" "$m" "$set" "$@"; done

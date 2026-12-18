@@ -4,6 +4,8 @@ import llama
 
 // Can Halftype's models undo very sloppy typing? Garbles public sentences, decodes them key by key, reports words wrong and ms per key.
 //   garble <model.gguf> <sentences.tsv> [key=value ...]        see README.md; run.sh builds and runs it
+//   garble <model.gguf> <typed.jsonl> [key=value ...]          real typing saved by type.py, with no garbling added
+//   garble <model.gguf> serve                                  for type.py: a line's keys in, its reading out, as JSON lines
 // The decoder is Halftype's `Constraint` made soft: the model proposes tokens, and each letter of one must be explained by a key,
 // at a price for a neighbour's key, a late key, a missing key or an extra one. Nothing here is from Naimer's code or tables.
 
@@ -193,10 +195,10 @@ struct Used: Hashable {
 struct Way { var used: Used, cost: Float }
 struct Arc { var token: Int32, used: Used, cost: Float }
 final class Reading {
-    let text: [UInt8], score: Float, used: Used, token: Int32
+    let text: [UInt8], score: Float, price: Float, used: Used, token: Int32
     var parent: Line?, line: Line?, seen = 0
-    init(text: [UInt8], score: Float, used: Used, token: Int32, parent: Line?, line: Line? = nil) {
-        (self.text, self.score, self.used, self.token, self.parent, self.line) = (text, score, used, token, parent, line)
+    init(text: [UInt8], score: Float, price: Float, used: Used, token: Int32, parent: Line?, line: Line? = nil) {
+        (self.text, self.score, self.price, self.used, self.token, self.parent, self.line) = (text, score, price, used, token, parent, line)
     }
 }
 
@@ -204,7 +206,7 @@ final class Decoder {
     var keys: [Key] = []
     /// Readings by how many keys they explain, so each bucket's scores compare like with like.
     var buckets: [[Reading]]
-    init(_ root: Line) { buckets = [[Reading(text: [], score: 0, used: Used(), token: -1, parent: nil, line: root)]] }
+    init(_ root: Line) { buckets = [[Reading(text: [], score: 0, price: 0, used: Used(), token: -1, parent: nil, line: root)]] }
 
     func lateness(_ k: Int, by top: Int) -> Float { k > top ? 0 : min(Price.late + (keys[top].ms - keys[k].ms) / Price.tau, Price.extra) }
     /// Passing over keys costs what their lateness will, at once, so no reading looks cheap by putting keys off.
@@ -284,7 +286,7 @@ final class Decoder {
             let fresh = buckets[c].filter { $0.line == nil }
             if !fresh.isEmpty {
                 // llama.cpp holds 256 sequences at most: the oldest readings, already extended, make way.
-                while Line.free.count < beam, let old = buckets[..<c].firstIndex(where: { !$0.isEmpty }) { buckets[old] = [] }
+                while Line.free.count < fresh.count, let old = buckets[..<c].firstIndex(where: { !$0.isEmpty }) { buckets[old] = [] }
                 for r in fresh { r.line = Line(after: r.parent, length: r.parent!.length + 1); r.parent = nil }
                 decode(fresh.map { ($0.token, $0.line!) })
             }
@@ -293,11 +295,11 @@ final class Decoder {
                 for r in group {
                     let line = r.line!
                     var floor = [Float](repeating: bar, count: n + 1)
-                    for a in arcs where r.seen == 0 || max(a.used.j - 1, a.used.top) >= r.seen {
+                    for a in arcs where r.seen == 0 || a.used.top >= r.seen {
                         let score = r.score + Price.lm * (line.logits[Int(a.token)] - line.logZ) - a.cost, to = a.used.count
-                        guard score > floor[to] - margin else { continue }
+                        guard score > floor[to] - margin || r.price + a.cost == 0 else { continue }
                         floor[to] = max(floor[to], score)
-                        buckets[to].append(Reading(text: r.text + pieces[Int(a.token)], score: score, used: a.used, token: a.token, parent: line))
+                        buckets[to].append(Reading(text: r.text + pieces[Int(a.token)], score: score, price: r.price + a.cost, used: a.used, token: a.token, parent: line))
                     }
                     r.seen = n
                 }
@@ -306,10 +308,11 @@ final class Decoder {
         buckets[n] = best(buckets[n], above: -.infinity)
         for c in 0..<max(0, n - window) { buckets[c] = [] }
     }
+    /// The best few, and always the keys exactly as typed: a rare name looks bad halfway, and must still be there at its end.
     func best(_ all: [Reading], above bar: Float) -> [Reading] {
         var texts = Set<[UInt8]>(), out: [Reading] = []
         for r in all.sorted(by: { $0.score > $1.score }) {
-            guard r.score > bar, out.count < beam else { break }
+            guard r.score > bar && out.count < beam || r.price == 0 && !out.contains(where: { $0.price == 0 }) else { continue }
             if texts.insert(r.text).inserted { out.append(r) }
         }
         return out
@@ -363,19 +366,47 @@ precondition(Used().using(2).using(0) == Used(j: 1, mask: 1) && Used(j: 1, mask:
 
 // MARK: Run
 
-let rows = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8).split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+/// One line as type.py's page sends and saves it: each key with its ms, what was said before, and, once saved, what was meant.
+struct Typed: Codable {
+    var round: String?
+    var meant: String?
+    var context: String
+    var keys: [[Float]]
+    var pressed: [Key] { keys.map { Key(char: UInt8($0[0]), ms: $0[1]) } }
+}
+if CommandLine.arguments[2] == "serve" {
+    var decoder: Decoder?, context = ""
+    while let line = readLine() {
+        let typed = try JSONDecoder().decode(Typed.self, from: Data(line.utf8)), keys = typed.pressed
+        let grew = decoder.map { context == typed.context && $0.keys.count <= keys.count && zip($0.keys, keys).allSatisfy { $0.char == $1.char && $0.ms == $1.ms } } ?? false
+        if !grew { decoder = nil; context = typed.context; decoder = Decoder(start(context + "\n")) }
+        if keys.count > decoder!.keys.count { decoder!.press(keys[decoder!.keys.count...]) }
+        print(String(decoding: try JSONEncoder().encode(["text": decoder!.text]), as: UTF8.self))
+        fflush(stdout)
+    }
+    decoder = nil
+    llama_free(ctx); llama_model_free(model)
+    exit(0)
+}
+
+let file = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8).split(separator: "\n").map(String.init)
+let real = CommandLine.arguments[2].hasSuffix(".jsonl") ? try file.map { try JSONDecoder().decode(Typed.self, from: Data($0.utf8)) } : []
+let rows = real.isEmpty ? file.map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) } : []
 let wanted = opt["levels"]?.split(separator: ",").map(String.init), limit = Int(number("n", 1e6)), show = Int(number("show", 0)), context = opt["context"] != "no"
 func percent(_ a: Int, _ b: Int) -> String { String(format: "%5.1f", 100 * Double(a) / Double(max(b, 1))) }
 print("# \(URL(fileURLWithPath: fileArg).lastPathComponent) beam \(beam) \(CommandLine.arguments.dropFirst(3).joined(separator: " "))")
 print("level        as typed | Mac autocorrect | asked outright | decoder at the space | decoder at the end | ms per read p50 p95 max | ms behind at a word's end p50 p95 | per read: tokens, batches, ms in the model")
-for level in levels where wanted?.contains(level.name) ?? true {
+// Real typing: each round is a level, with the simulated sloppy one's examples for `ask`.
+let rounds = real.reduce(into: [String]()) { if !$0.contains($1.round!) { $0.append($1.round!) } }.map { Level(name: $0, gap: 80, jitter: 40, slip: 0.06) }
+for level in real.isEmpty ? levels : rounds where wanted?.contains(level.name) ?? true {
+    let lines = real.isEmpty ? rows.prefix(limit).map { Typed(round: nil, meant: $0[2], context: $0[1].replacingOccurrences(of: "\\n", with: "\n"), keys: []) } : real.filter { $0.round == level.name }
     var total = 0, raw = 0, mac = 0, asked = 0, atSpace = 0, atEnd = 0, perfect = 0, ms: [Double] = [], behind: [Float] = [], shown = 0
     (decodes, decoded, modelMs) = (0, 0, 0)
-    for (i, row) in rows.prefix(limit).enumerated() {
+    for (i, line) in lines.enumerated() {
         var r = Random(s: UInt64(i) &* 1_000_003 &+ 17)
-        let truth = row[2], (keys, ends) = garble(truth, level, &r), typed = string(keys), want = words(truth)
+        let truth = line.meant!, (keys, ends) = real.isEmpty ? garble(truth, level, &r) : (line.pressed, []), typed = string(keys), want = words(truth)
         total += want.count; raw += wrong(typed, truth); mac += wrong(macAutocorrect(typed), truth)
-        let before = context ? row[1].replacingOccurrences(of: "\\n", with: "\n") + "\n" : "\n"
+        let before = context ? line.context + "\n" : "\n"
         if opt["ask"] == "yes" { let count = (decodes, decoded, modelMs); asked += wrong(ask(typed, level, after: before), truth); (decodes, decoded, modelMs) = count }
         let decoder = Decoder(start(before))
         var now: [Int: String] = [:], free = keys.first?.ms ?? 0, lag: [Float] = []
@@ -394,7 +425,8 @@ for level in levels where wanted?.contains(level.name) ?? true {
             for i in k..<to { now[i + 1] = decoder.text; lag.append(free - keys[i].ms) }
             k = to
         }
-        for e in Set(ends) where e > 0 { behind.append(lag[e - 1]) }
+        // Which key ends a word isn't known for real typing: each space stands for one, and "at the space" isn't scored.
+        for e in real.isEmpty ? Set(ends) : Set(keys.indices.filter { keys[$0].char == 32 }.map { $0 + 1 }) where e > 0 { behind.append(lag[e - 1]) }
         let end = wrong(decoder.text, truth)
         atEnd += end; perfect += end == 0 ? 1 : 0
         // Each word as it stood once its space was typed: what a fix shown at once, and never changed, would leave.
@@ -406,8 +438,8 @@ for level in levels where wanted?.contains(level.name) ?? true {
         if show < 0 || (end > 0 && shown < show) { shown += 1; print("  typed: \(typed)\n  fixed: \(decoder.text)\n  meant: \(truth)") }
     }
     ms.sort(); behind.sort()
-    print(level.name.padding(toLength: 12, withPad: " ", startingAt: 0), percent(raw, total), "|", percent(mac, total), "|", opt["ask"] == "yes" ? percent(asked, total) : "    -", "|", percent(atSpace, total), "|", percent(atEnd, total),
-          String(format: "(%d of %d lines perfect) | %.0f %.0f %.0f | %.0f %.0f | %.1f %.1f %.0f", perfect, min(limit, rows.count), ms[ms.count / 2], ms[ms.count * 95 / 100], ms.last!, behind[behind.count / 2], behind[behind.count * 95 / 100], Double(decoded) / Double(ms.count), Double(decodes) / Double(ms.count), modelMs / Double(ms.count)))
+    print(level.name.padding(toLength: 12, withPad: " ", startingAt: 0), percent(raw, total), "|", percent(mac, total), "|", opt["ask"] == "yes" ? percent(asked, total) : "    -", "|", real.isEmpty ? percent(atSpace, total) : "    -", "|", percent(atEnd, total),
+          String(format: "(%d of %d lines perfect) | %.0f %.0f %.0f | %.0f %.0f | %.1f %.1f %.0f", perfect, lines.count, ms[ms.count / 2], ms[ms.count * 95 / 100], ms.last!, behind[behind.count / 2], behind[behind.count * 95 / 100], Double(decoded) / Double(ms.count), Double(decodes) / Double(ms.count), modelMs / Double(ms.count)))
     fflush(stdout)
 }
 llama_free(ctx)

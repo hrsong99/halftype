@@ -1,0 +1,131 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Typing test</title>
+<style>
+:root{--bg:#f6f1e9;--ink:#1d1c1a;--mute:#6a6762;--line:rgba(29,28,26,.12);--bad:#b4452c;--glass:linear-gradient(90deg,#45709d,#606e7e,#995e3e)}
+@media(prefers-color-scheme:dark){:root{--bg:#161513;--ink:#f1ece3;--mute:#9b968d;--line:rgba(241,236,227,.16);--bad:#ef8a6c;--glass:linear-gradient(90deg,#8db6e0,#b3bfcc,#e0a583)}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,sans-serif;display:grid;place-items:center}
+main{width:min(820px,92vw);padding:40px 0}
+#step{color:var(--mute);margin:0 0 6px}h1{font-size:30px;font-weight:600;letter-spacing:-.02em;margin:0 0 40px;line-height:1.2}
+#meant{font-size:26px;line-height:1.35;margin:0;min-height:2.7em}
+#typed,#fixed{border-top:1px solid var(--line);padding:16px 0;min-height:68px;margin:0;font-size:22px;line-height:1.4;overflow-wrap:anywhere}
+#typed{font-family:ui-monospace,monospace;font-size:17px;color:var(--mute)}#typed::after{content:"";border-left:2px solid var(--ink);margin-left:1px}
+#fixed span{background:var(--glass);-webkit-background-clip:text;background-clip:text;color:transparent}
+#fixed .half{opacity:.4}
+#hint{color:var(--mute);margin:20px 0 0;font-size:13px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:8px 12px 8px 0;border-top:1px solid var(--line);font-weight:400;vertical-align:top}th{color:var(--mute)}
+details{margin-top:24px}summary{cursor:pointer;color:var(--mute)}.x p{margin:0}.x p:first-child{font:14px ui-monospace,monospace;color:var(--mute)}mark{background:none;color:var(--bad)}
+</style>
+<main><p id="step"></p><h1 id="title"></h1><div id="stage"><p id="meant"></p><p id="typed"></p><p id="fixed"><span></span><span class="half"></span></p></div><div id="end"></div><p id="hint"></p></main>
+<script>
+// Invented, each round one conversation, so the lines before help as they would in an app.
+const rounds = [["normal", "Your normal speed", `Hey, are you still coming to dinner on Friday?
+We booked a table for six at the new noodle place.
+It's the one next to the old cinema, on the second floor.
+Priya said she might be a little late because of work.
+I can pick you up around seven if you want a ride.
+Parking there is terrible, so let's just take one car.
+Also, could you bring the book I lent you last month?
+My sister has been asking me about it every single day.
+No rush though, just throw it in your bag if you remember.
+Let me know what you think and I will tell the others.`],
+["fast", "As fast as you can", `Quick update on the project before the meeting tomorrow.
+The first version works, but the search is still too slow.
+I think we are loading the whole list every time someone types.
+Dana found a way to fix it without changing the database.
+She wants another day to test it on an old laptop.
+If that goes well, we could ship it on Thursday morning.
+The design team also sent some new icons for the settings page.
+Can you check them and tell me which ones look wrong?
+I would rather move the launch than send out something broken.
+Anyway, thanks for all the help this week, it really shows.`],
+["mash", "Let go. Don't aim, don't slow down", `I finally went hiking this weekend and my legs are dead.
+The weather was perfect until we got close to the top.
+Then it started raining and nobody had brought a jacket.
+We hid under a tree and ate all of our sandwiches.
+Theo slipped on a rock and dropped his phone in the river.
+He was so calm about it that we all started laughing.
+On the way down we met a family with three huge dogs.
+One of them stole a sock right out of my bag.
+I have never seen an animal look so proud of itself.
+We should all go again when it gets a little warmer.`]].map(([id, title, text]) => ({ id, title, lines: text.split("\n") }))
+const plain = { Space: " ", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`" }
+const $ = id => document.getElementById(id), start = Date.now(), done = []
+let round = 0, line = 0, keys = [], said = [], fixed = "", busy = null, free = false
+
+// The physical key, so a Korean input source can't change the test. A held key counts once.
+const letter = e => e.code.startsWith("Key") ? e.code[3].toLowerCase() : e.shiftKey && e.code == "Slash" ? "?" : e.shiftKey && e.code == "Digit1" ? "!" : e.code.startsWith("Digit") ? e.code[5] : plain[e.code]
+const typed = k => k.map(x => String.fromCharCode(x[0])).join("")
+const context = () => said.slice(-2).join("\n")
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })
+  if (!r.ok) throw Error(r.status)
+  return r.json()
+}
+// The word being typed is still a guess, so it stays faint.
+function paint() {
+  const at = fixed.lastIndexOf(" ") + 1, [whole, half] = $("fixed").children
+  whole.textContent = fixed.slice(0, at); half.textContent = fixed.slice(at)
+}
+// One read at a time: whatever was typed during it goes in the next. Settles once the reading covers every key.
+function read() {
+  return busy ??= (async () => {
+    try {
+      for (let n = -1; n < keys.length;) { n = keys.length; fixed = n ? (await post("/read", { context: context(), keys })).text : ""; paint() }
+    } catch { $("hint").textContent = "The fixer stopped. Your keys are still being saved."; fixed = "" }
+    busy = null
+  })()
+}
+function show() {
+  const r = rounds[round]
+  $("step").textContent = free ? "" : `${round + 1} of 3`
+  $("title").textContent = free ? "Type anything. This part isn't saved." : r.title
+  $("meant").textContent = free ? "" : r.lines[line]
+  $("typed").textContent = typed(keys); paint()
+  $("hint").textContent = free ? "Return clears it" : "Copy the line. No backspace: keep going. Return for the next one."
+}
+let turning = false
+async function next() {
+  // Return sits beside the quote key: a slip there mustn't end a line early.
+  if (turning || keys.length < (free ? 1 : rounds[round].lines[line].length * .7)) return
+  turning = true
+  await read(); await busy
+  if (!free) {
+    const r = rounds[round], row = { round: r.id, meant: r.lines[line], context: context(), keys, fixed }
+    done.push(row); $("hint").textContent = ""
+    try { await post("/save", { start, ...row }) } catch { turning = false; return $("hint").textContent = "Not saved. Press Return to try again." , done.pop() }
+    said.push(fixed || row.meant)
+    if (++line == r.lines.length) { line = 0; said = []; if (++round == rounds.length) { free = true; results() } }
+  }
+  keys = []; fixed = ""; turning = false; show()
+}
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.code == "Enter") { e.preventDefault(); return next() }
+  const c = letter(e)
+  if (e.code == "Backspace" || e.code == "Tab" || c) e.preventDefault()
+  if (!c || e.repeat || turning) return
+  keys.push([c.charCodeAt(0), Math.round(e.timeStamp)]); $("typed").textContent = typed(keys); read()
+})
+
+// Same scoring as Garble.swift's `wrong`: case and punctuation don't count.
+const words = s => s.toLowerCase().split(" ").map(w => w.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean)
+function wrong(a, b) {
+  a = words(a); b = words(b); let row = [...Array(b.length + 1).keys()]
+  a.forEach((w, i) => { const was = row; row = [i + 1]; b.forEach((v, k) => row.push(Math.min(was[k + 1] + 1, row[k] + 1, was[k] + (w != v)))) })
+  return row.at(-1)
+}
+console.assert(wrong("the weather", "The weather.") == 0 && wrong("theweather", "the weather") == 2)
+function results() {
+  const pct = (a, b) => Math.round(1000 * a / b) / 10 + "%", sum = (l, f) => l.reduce((n, x) => n + f(x), 0)
+  const rows = rounds.map(r => {
+    const l = done.filter(d => d.round == r.id), n = sum(l, d => words(d.meant).length), min = sum(l, d => d.keys.at(-1)[1] - d.keys[0][1]) / 6e4
+    return `<tr><td>${r.title}<td>${Math.round(sum(l, d => d.keys.length) / 5 / min)}<td>${pct(sum(l, d => wrong(typed(d.keys), d.meant)), n)}<td><b>${pct(sum(l, d => wrong(d.fixed, d.meant)), n)}</b>`
+  })
+  $("end").innerHTML = `<table><tr><th>Words wrong<th>Words a minute<th>As typed<th>Fixed${rows.join("")}</table><details><summary>Every line</summary><table class="x"></table></details><br>`
+  for (const d of done) {
+    const cell = $("end").querySelector(".x").insertRow().insertCell(), p = [typed(d.keys), d.fixed, ...(wrong(d.fixed, d.meant) ? [d.meant] : [])]
+    p.forEach((t, i) => { const e = document.createElement("p"); e.textContent = t; if (i == 2) { const m = document.createElement("mark"); m.textContent = t; e.replaceChildren(m) } cell.append(e) })
+  }
+}
+show()
+post("/read", { context: "", keys: [] }).catch(() => {})  // loads the model before the first line
+</script></html>
