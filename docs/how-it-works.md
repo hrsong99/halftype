@@ -76,7 +76,7 @@ Every number is from a replay of real typing, scored by exact match, on an M5. H
 - **Prefill batches of 128:** cancel went to 227 ms. 8 and 16 were noisy and no better than 32.
 - **Keeping 1400 tokens of context:** 900 saves about 50 MB, and the longest prompt seen was 614.
 
-**Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it.
+**Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it. A beam that fixes sloppy typing has been benched, not built: [bench/garble](../bench/garble/README.md).
 
 ## How to get these numbers yourself
 
