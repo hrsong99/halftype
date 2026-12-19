@@ -1,6 +1,6 @@
 # Can Halftype's models undo very sloppy typing?
 
-Yes, in simulation. Gemma 4 E2B, on sentences it wasn't tuned on: typing with 62% of words wrong comes back with 2.5% wrong, a fraction of a second behind the keys. Not built into the app, and **not tried on real typing yet**. All numbers: [results/2026-12-19.md](results/2026-12-19.md); the tables there but the last are from before the typed reading was kept.
+Mostly. One person copying 30 lines as fast and loosely as they could: 40% of words wrong comes back 5% wrong, and over half of what's left is words they misread. In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Not built into the app. All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last section has the prices and search used now, and the figures under "What it says" are from before them unless it says so.
 
 ## How it works
 
@@ -9,8 +9,8 @@ The app already forces a suggestion to fit the half-typed word (`Constraint`). T
     log P(text | what came before) - the price of explaining the keys
 
 - **P(text)** is the Halftype model's own, token by token. No word list.
-- **The price** is per letter, in nats: the right key 0, a neighbour's 4, one two keys away 7, a missing or extra key 5, a key out of order 0.7 plus 1 per 40 ms it is late. The space is a key like any other, so `th ecat` needs no special case, and neither do chords. Set by hand, checked on `dev.tsv`, one set for every level.
-- **The search** keeps the 8 best texts for each number of keys explained, so scores compare like with like. A token that jumps further at a better score rules out the half-words it passes. Each text is one llama.cpp sequence, and all of them go through the model in one batch. When keys come faster than it reads, the next read takes all that came.
+- **The price** is per letter, in nats: the right key 0, a neighbour's 4, one two keys away 7, a missing key 5, an extra key 4 (3 beside another pressed within 50 ms), a key out of order 0.7 plus 1 per 40 ms it is late. The space is a key like any other, so `th ecat` needs no special case, and neither do chords. Set by hand, checked on `dev.tsv`, one set for every level.
+- **The search** keeps the 8 best texts for each number of keys explained, so scores compare like with like. A token that jumps further at a better score rules out the half-words it passes, never the other way round: half-words used to rule out the whole word ("i fdinally" never got to try "finally"). Each text is one llama.cpp sequence, and all of them go through the model in one batch. When keys come faster than it reads, the next read takes all that came.
 
 The idea is Naimer Keyboard's (CREDITS.md). Its licence is noncommercial, so this was written from its docs: no code and no tables from it.
 
@@ -48,16 +48,20 @@ Thirty invented lines to copy in three rounds (normal, fast, let go), with the r
 
 ## Ideas weighed (19 December 2026, two advisors asked cold: GPT-6.3 Astra and Claude Fable 5.2)
 
-Neither had a better engine. Still open, for after real typing: count the prices from it instead of setting them by hand, and drop what it doesn't need (two-away keys, chords, the apostrophe's own price).
+Neither had a better engine. Their shared advice, to set the prices from real typing, held: see below.
 
 - **Change a word only when the model gains by a margin: tested, dropped.** On `dev.tsv` and `odd.tsv` a margin high enough to spare the wrong changes undid more right ones (at 12 nats, 22 words lost for 6 spared). Keeping the typed reading does the useful part.
+- **Extra keys cost less (5 to 4, brushed 3.5 to 3): kept.** About two thirds of one person's real slips were extra keys and 3% a neighbour's key instead of the right one, the reverse of what the garbling assumes. Cheaper still was worse. The two-away price stays: without it the loosest round got no better.
+- **A second look, with the typed line in the prompt: tested, dropped.** The model copies the garble (32% wrong in the loosest round, against 10%).
 - **Fine-tune a model to rewrite the line:** one adapter per model, free to reword, loses key times, and learns from guessed slips. Not tested.
 - **A word list and edit distance, then rerank:** fails on names and on spaces in the wrong place. Not tested.
 - **How a fix reaches the screen, undecided:** at a pause, shown under the caret, Tab takes it (Astra); or by itself one word behind, Backspace undoes it (Fable). Either needs a safe way to replace text in other apps, not yet tried.
 
 ## Trust
 
-- The garbling and the prices are the same kind of model, written by the same hand, so real typing will come out worse. Every level is a guess at how people slip.
+- The garbling is a guess at how people slip, and a wrong one: real slips are mostly extra keys. Trust real typing over it.
+- Real typing is one person, one session, 332 words, copied rather than composed, and the extra-key price was picked from four tried on those same lines. A second session should confirm it.
+- Without Shift in the test it can shout ("I FINALLY WENT"). Scoring ignores case, so the figures don't show it.
 - 481 words: 2.5% is 12 words, so differences of a point or two mean nothing. One run each.
 - Scoring ignores case and punctuation. Taskmaster is public, so the models may have seen it.
 - Which keys share a read depends on the machine's speed, so accuracy does too, slightly.

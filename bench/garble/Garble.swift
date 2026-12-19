@@ -23,8 +23,8 @@ enum Price {
     static let miss = number("miss", 5)          // no key for a letter
     static let repeated = number("repeated", 0.7)  // no second press of a letter already in this burst
     static let apostrophe = number("apostrophe", 1.5)
-    static let extra = number("extra", 5)        // a key that stands for nothing
-    static let brushed = number("brushed", 3.5)  // the same, beside or equal to a key pressed at almost the same time
+    static let extra = number("extra", 4)        // a key that stands for nothing
+    static let brushed = number("brushed", 3)  // the same, beside or equal to a key pressed at almost the same time
     static let late = number("late", 0.7)        // a key out of order, plus a nat per `tau` ms it is late by
     static let tau = number("tau", 40)
     static let perToken = number("budget", 9.5)  // the most one token may pay
@@ -280,9 +280,10 @@ final class Decoder {
         let n = keys.count
         buckets += new.map { _ in [] }
         for c in max(0, old - window)..<n where !buckets[c].isEmpty {
-            var bar = -Float.infinity
-            for later in buckets[(c + 1)...] { for r in later { bar = max(bar, r.score - margin) } }
-            buckets[c] = best(buckets[c], above: bar)
+            // The least a reading may score in each bucket: the best one there or further on, less the margin.
+            var floor = [Float](repeating: -.infinity, count: n + 2)
+            for i in stride(from: n, to: c, by: -1) { floor[i] = max(floor[i + 1], (buckets[i].map(\.score).max() ?? -.infinity) - margin) }
+            buckets[c] = best(buckets[c], above: floor[c + 1])
             let fresh = buckets[c].filter { $0.line == nil }
             if !fresh.isEmpty {
                 // llama.cpp holds 256 sequences at most: the oldest readings, already extended, make way.
@@ -294,11 +295,10 @@ final class Decoder {
                 let arcs = self.arcs(used)
                 for r in group {
                     let line = r.line!
-                    var floor = [Float](repeating: bar, count: n + 1)
                     for a in arcs where r.seen == 0 || a.used.top >= r.seen {
                         let score = r.score + Price.lm * (line.logits[Int(a.token)] - line.logZ) - a.cost, to = a.used.count
-                        guard score > floor[to] - margin || r.price + a.cost == 0 else { continue }
-                        floor[to] = max(floor[to], score)
+                        guard score > floor[to] || r.price + a.cost == 0 else { continue }
+                        floor[to] = max(floor[to], score - margin)
                         buckets[to].append(Reading(text: r.text + pieces[Int(a.token)], score: score, price: r.price + a.cost, used: a.used, token: a.token, parent: line))
                     }
                     r.seen = n
