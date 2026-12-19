@@ -1,6 +1,6 @@
 # Can Halftype's models undo very sloppy typing?
 
-Mostly. One person copying 30 lines as fast and loosely as they could: 40% of words wrong comes back 5% wrong, and over half of what's left is words they misread. In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Not built into the app. All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last section has the prices and search used now, and the figures under "What it says" are from before them unless it says so.
+Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Not built into the app. All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last two sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
 
 ## How it works
 
@@ -60,7 +60,8 @@ Neither had a better engine. Their shared advice, to set the prices from real ty
 ## Trust
 
 - The garbling is a guess at how people slip, and a wrong one: real slips are mostly extra keys. Trust real typing over it.
-- Real typing is one person, one session, 332 words, copied rather than composed, and the extra-key price was picked from four tried on those same lines. A second session should confirm it.
+- Real typing is one person, two sessions, 332 words copied and 245 of their own. The extra-key price was picked on the first and held on the second.
+- People miss errors when they correct a line: in the second session they left 5 of 6. Read the corrections again before trusting a score from them.
 - Without Shift in the test it can shout ("I FINALLY WENT"). Scoring ignores case, so the figures don't show it.
 - 481 words: 2.5% is 12 words, so differences of a point or two mean nothing. One run each.
 - Scoring ignores case and punctuation. Taskmaster is public, so the models may have seen it.
