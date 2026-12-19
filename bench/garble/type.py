@@ -1,9 +1,9 @@
 #!/usr/bin/env python3 -I
 """The typing test: serves type.html on this Mac only, reads each line live with the decoder, and saves the keys.
 
-  type.py            then open http://127.0.0.1:8473 in any browser; build once first with `BUILD_ONLY=1 run.sh`
+  type.py            then open http://127.0.0.1:8473 in any browser (#copy for the thirty lines); build once first with `BUILD_ONLY=1 run.sh`
 
-Keys and their times go to ~/halftype-lab-private/garble/<start>.jsonl, never to the repo: how someone types is private.
+Keys, their times and what was meant go to ~/halftype-lab-private/garble/<start>.jsonl, never to the repo: how someone types is private.
 The model starts with the first key and stops after 10 idle minutes; the page can stay open.
 """
 import http.server, json, os, pathlib, subprocess, threading, time

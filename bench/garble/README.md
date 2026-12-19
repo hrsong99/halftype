@@ -20,7 +20,7 @@ The keys exactly as typed always stay among those texts. Without that a rare nam
 
     BUILD_ONLY=1 bench/garble/run.sh && bench/garble/type.py     # then open http://127.0.0.1:8473
 
-Thirty invented lines to copy in three rounds (normal, fast, let go), with the reading live underneath. The keys and their times are saved to `~/halftype-lab-private/garble/`, never here: how someone types is private. Score a saved session, or try another price or model on the same typing, with `run.sh <that file>.jsonl [model] [-- price=...]`. Don't paste what `show=` prints from it into `results/`.
+Type your own words with the reading live underneath, then correct what it got wrong; Esc throws a line away unsaved. `/#copy` is thirty invented lines to copy in three rounds (normal, fast, let go), where misreading the line counts against the fixer. The keys, their times and the corrected text are saved to `~/halftype-lab-private/garble/`, never here: what someone types is private. Score a saved session, or try another price or model on the same typing, with `run.sh <that file>.jsonl [model] [-- price=...]`. Don't paste what `show=` prints from it into `results/`.
 
 ## Running it
 

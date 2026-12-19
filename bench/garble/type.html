@@ -10,11 +10,12 @@ main{width:min(820px,92vw);padding:40px 0}
 #typed{font-family:ui-monospace,monospace;font-size:17px;color:var(--mute)}#typed::after{content:"";border-left:2px solid var(--ink);margin-left:1px}
 #fixed span{background:var(--glass);-webkit-background-clip:text;background-clip:text;color:transparent}
 #fixed .half{opacity:.4}
+textarea{width:100%;border:0;border-top:1px solid var(--line);outline:0;resize:none;field-sizing:content;background:none;color:inherit;font:22px/1.4 -apple-system,system-ui,sans-serif;padding:16px 0}[hidden]{display:none}#stage:has(#right:not([hidden])) #typed::after{display:none}
 #hint{color:var(--mute);margin:20px 0 0;font-size:13px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:8px 12px 8px 0;border-top:1px solid var(--line);font-weight:400;vertical-align:top}th{color:var(--mute)}
 details{margin-top:24px}summary{cursor:pointer;color:var(--mute)}.x p{margin:0}.x p:first-child{font:14px ui-monospace,monospace;color:var(--mute)}mark{background:none;color:var(--bad)}
 </style>
-<main><p id="step"></p><h1 id="title"></h1><div id="stage"><p id="meant"></p><p id="typed"></p><p id="fixed"><span></span><span class="half"></span></p></div><div id="end"></div><p id="hint"></p></main>
+<main><p id="step"></p><h1 id="title"></h1><div id="stage"><p id="meant"></p><p id="typed"></p><p id="fixed"><span></span><span class="half"></span></p><textarea id="right" aria-label="What you meant" spellcheck="false" hidden></textarea></div><div id="end"></div><p id="hint"></p></main>
 <script>
 // Invented, each round one conversation, so the lines before help as they would in an app.
 const rounds = [["normal", "Your normal speed", `Hey, are you still coming to dinner on Friday?
@@ -49,7 +50,7 @@ I have never seen an animal look so proud of itself.
 We should all go again when it gets a little warmer.`]].map(([id, title, text]) => ({ id, title, lines: text.split("\n") }))
 const plain = { Space: " ", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`" }
 const $ = id => document.getElementById(id), start = Date.now(), done = []
-let round = 0, line = 0, keys = [], said = [], fixed = "", busy = null, free = false
+let round = 0, line = 0, keys = [], said = [], fixed = "", busy = null, free = location.hash != "#copy", settle = null  // free: your own words, also what follows the thirty lines
 
 // The physical key, so a Korean input source can't change the test. A held key counts once.
 const letter = e => e.code.startsWith("Key") ? e.code[3].toLowerCase() : e.shiftKey && e.code == "Slash" ? "?" : e.shiftKey && e.code == "Digit1" ? "!" : e.code.startsWith("Digit") ? e.code[5] : plain[e.code]
@@ -76,11 +77,20 @@ function read() {
 }
 function show() {
   const r = rounds[round]
-  $("step").textContent = free ? "" : `${round + 1} of 3`
-  $("title").textContent = free ? "Type anything. This part isn't saved." : r.title
-  $("meant").textContent = free ? "" : r.lines[line]
+  $("step").textContent = free ? tally() : `${round + 1} of 3`
+  $("title").textContent = free ? "Type anything, fast" : r.title
+  $("meant").textContent = free ? "" : r.lines[line]; $("meant").hidden = free
   $("typed").textContent = typed(keys); paint()
-  $("hint").textContent = free ? "Return clears it" : "Copy the line. No backspace: keep going. Return for the next one."
+  $("hint").textContent = free ? "No backspace: keep going. Return when the line is done." : "Copy the line. No backspace: keep going. Return for the next one."
+}
+// Your own words have no line to check against, so you say what you meant: resolves to it, or to "" to throw the line away.
+async function ask() {
+  const box = $("right")
+  box.value ||= fixed || typed(keys); box.hidden = false; $("fixed").hidden = true; box.focus()
+  $("hint").textContent = "Correct anything that's wrong, then Return. It's saved on this Mac only. Esc throws the line away."
+  const meant = await new Promise(r => settle = r)
+  settle = null; box.hidden = true; $("fixed").hidden = false
+  return meant
 }
 let turning = false
 async function next() {
@@ -88,16 +98,21 @@ async function next() {
   if (turning || keys.length < (free ? 1 : rounds[round].lines[line].length * .7)) return
   turning = true
   await read(); await busy
-  if (!free) {
-    const r = rounds[round], row = { round: r.id, meant: r.lines[line], context: context(), keys, fixed }
+  const r = rounds[round], meant = free ? await ask() : r.lines[line]
+  if (meant) {
+    const row = { round: free ? "own" : r.id, meant, context: context(), keys, fixed }
     done.push(row); $("hint").textContent = ""
     try { await post("/save", { start, ...row }) } catch { turning = false; return $("hint").textContent = "Not saved. Press Return to try again." , done.pop() }
-    said.push(fixed || row.meant)
-    if (++line == r.lines.length) { line = 0; said = []; if (++round == rounds.length) { free = true; results() } }
+    said.push(free ? meant : fixed || meant)
+    if (!free && ++line == r.lines.length) { line = 0; said = []; if (++round == rounds.length) { free = true; results() } }
   }
-  keys = []; fixed = ""; turning = false; show()
+  $("right").value = ""; keys = []; fixed = ""; turning = false; show()
 }
 addEventListener("keydown", e => {
+  if (settle) {
+    if (e.isComposing || e.code != "Enter" && e.code != "Escape") return
+    e.preventDefault(); return settle(e.code == "Enter" ? $("right").value.trim() : "")
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.code == "Enter") { e.preventDefault(); return next() }
   const c = letter(e)
@@ -114,8 +129,12 @@ function wrong(a, b) {
   return row.at(-1)
 }
 console.assert(wrong("the weather", "The weather.") == 0 && wrong("theweather", "the weather") == 2)
+const pct = (a, b) => Math.round(1000 * a / b) / 10 + "%", sum = (l, f) => l.reduce((n, x) => n + f(x), 0)
+function tally() {
+  const l = done.filter(d => d.round == "own"), n = sum(l, d => words(d.meant).length)
+  return n ? `${n} words so far: ${pct(sum(l, d => wrong(typed(d.keys), d.meant)), n)} wrong as typed, ${pct(sum(l, d => wrong(d.fixed, d.meant)), n)} after the fix` : ""
+}
 function results() {
-  const pct = (a, b) => Math.round(1000 * a / b) / 10 + "%", sum = (l, f) => l.reduce((n, x) => n + f(x), 0)
   const rows = rounds.map(r => {
     const l = done.filter(d => d.round == r.id), n = sum(l, d => words(d.meant).length), min = sum(l, d => d.keys.at(-1)[1] - d.keys[0][1]) / 6e4
     return `<tr><td>${r.title}<td>${Math.round(sum(l, d => d.keys.length) / 5 / min)}<td>${pct(sum(l, d => wrong(typed(d.keys), d.meant)), n)}<td><b>${pct(sum(l, d => wrong(d.fixed, d.meant)), n)}</b>`
