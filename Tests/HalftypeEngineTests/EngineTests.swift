@@ -304,7 +304,7 @@ private final class Read: @unchecked Sendable { var last: String?, count = 0 }
     let lines = ["can you tkae a look at the new settigns page befroe we ship it tomorow", "i think teh search is still too slwo when the list gets realy long",
                  "lets move the meetign to thrusday so everyoen has time to read it", "it wokrs now but teh first load takse a few seconds on my old latpop"]
     final class Times: @unchecked Sendable { let held = Mutex<(suggestions: [Double], fixes: [Double])>(([], [])) }
-    func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+    @Sendable func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
     func type(_ line: String, fixing: Bool, _ times: Times) {
         let began = now()
         for n in 3...line.count {

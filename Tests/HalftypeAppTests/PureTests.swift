@@ -1979,21 +1979,6 @@ final class FakeServer: URLProtocol {
     }
     func textView(in view: NSView) -> NSTextView? { (view as? NSTextView) ?? view.subviews.lazy.compactMap(textView).first }
 
-    /// The fixed line's card, over plain grounds: ImageRenderer draws no material.
-    @Test func fixCard() throws {
-        let short = "so teh wrold is round ", long = "we shuold proably leave erly tomorow becuase the trafic is goign to be awful and i dont want to miss teh start "
-        let fixes = [(short, "so the world is round"), (long, "we should probably leave early tomorrow because the traffic is going to be awful and I don't want to miss the start")]
-            .compactMap { Fix.make(before: $0, typed: $0, reading: $1) }
-        for (name, scheme) in [("light", ColorScheme.light), ("dark", .dark)] {
-            let view = VStack(alignment: .leading, spacing: 24) { ForEach(0..<fixes.count, id: \.self) { FixCard(fix: fixes[$0], width: 560) } }
-                .padding(32).background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.97)).environment(\.colorScheme, scheme)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            let image = try #require(renderer.cgImage)
-            try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: dir.appendingPathComponent("fix-card-\(name).png"))
-        }
-    }
-
     @discardableResult func shoot(_ name: String, _ app: App, page: Root.Page = .field) -> NSView {
         let host = NSHostingView(rootView: Root(app: app, page: page))
         host.frame = CGRect(x: 0, y: 0, width: 860, height: 600)

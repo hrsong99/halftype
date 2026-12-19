@@ -16,7 +16,7 @@ No code was copied into HalftypeCore. It is an original implementation, and thes
 | Compare the field's text to reuse a suggestion, again with no key events | [mekanismvibe/opentypist](https://github.com/mekanismvibe/opentypist), [Fedotoff-Alex/dopishi](https://github.com/Fedotoff-Alex/dopishi) | MIT; MIT |
 | Keep a sliding-window cache trimmable with `swa_full`, and ask the model what it can do rather than keep a table | [nilava/TabType](https://github.com/nilava/TabType), [whoisjson0/typer](https://github.com/whoisjson0/typer) | MIT; MIT |
 | Accept the next word or everything | [DaraSingh1998/foretype](https://github.com/DaraSingh1998/foretype), [MizuchiLabs/tsugi.nvim](https://github.com/MizuchiLabs/tsugi.nvim) | MIT or Apache-2.0; Apache-2.0 |
-| Read sloppy keys as a noisy channel, the model's P(text) times P(keys given text), with a beam over whole lines (`bench/garble` only, not in the app) | [jackn11/naimer-keyboard](https://github.com/jackn11/naimer-keyboard) | PolyForm Noncommercial, idea only, from its docs |
+| Read sloppy keys as a noisy channel, the model's P(text) times P(keys given text), with a beam over whole lines (`Fixer`, a trial that is off by default; measured in `bench/garble`) | [jackn11/naimer-keyboard](https://github.com/jackn11/naimer-keyboard) | PolyForm Noncommercial, idea only, from its docs |
 | Replay testing without a model | [MizuchiLabs/tsugi.nvim](https://github.com/MizuchiLabs/tsugi.nvim), [nilava/TabType](https://github.com/nilava/TabType) | Apache-2.0; MIT |
 
 Constrained fragments were also seen in [menufactory43/Souffleuse](https://github.com/menufactory43/Souffleuse) and

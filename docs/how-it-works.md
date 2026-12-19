@@ -76,7 +76,17 @@ Every number is from a replay of real typing, scored by exact match, on an M5. H
 - **Prefill batches of 128:** cancel went to 227 ms. 8 and 16 were noisy and no better than 32.
 - **Keeping 1400 tokens of context:** 900 saves about 50 MB, and the longest prompt seen was 614.
 
-**Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it. A beam that fixes sloppy typing has been benched, not built: [bench/garble](../bench/garble/README.md).
+**Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it. A beam that fixes sloppy typing is a trial: next section.
+
+## Fixing sloppy typing: a trial, in one app
+
+Off, with no sign of it, unless `defaults write app.halftype.Halftype fixIn <bundle id>` names an app. The menu then has Fix Typing in that app, to switch it. How well it reads and what it costs: [bench/garble](../bench/garble/README.md).
+
+- **Reading along.** Each new read of the field also asks `Fixer` what the line typed so far was meant as. It works a step (about one batch) at a time on the engine's queue, so a suggestion waits for one step at most, and goes on from where it was when a key is added or a few are taken back. Reading a whole line only at a pause took 2 to 3 s for 55 characters and up to 19 s for a long one.
+- **What it reads** (`Fix.open`): the caret's line, only what was typed since the field was focused, a paste, the last fix, or an Esc on one. English keys only; nothing under a Korean source.
+- **The offer.** After 0.5 s with no key, if words differ by more than case and punctuation, and not only the word at the caret, a card shows the fixed words under the line, in the suggestion's place: one Tab, one meaning. Typing on drops it, Esc drops it for good.
+- **The swap.** Tab selects the text from the first wrong letter to the caret through Accessibility, waits until the host shows exactly that text selected, and types the fixed text over it. Not confirmed: the caret goes back and nothing is typed. This is the one place the tap's thread asks the host anything, as the keys behind the Tab must wait until it's done.
+- **Not Qwen 3.5:** its recurrent state doesn't batch over readings.
 
 ## How to get these numbers yourself
 

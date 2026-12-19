@@ -1,10 +1,10 @@
 # Can Halftype's models undo very sloppy typing?
 
-Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Not built into the app. All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last two sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
+Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. In the app as a trial, off by default (docs/how-it-works.md). All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last two sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
 
 ## How it works
 
-The app already forces a suggestion to fit the half-typed word (`Constraint`). This makes that rule soft. It looks for the text with the best
+The app already forces a suggestion to fit the half-typed word (`Constraint`). This makes that rule soft. The decoder is the app's own file, `Sources/HalftypeEngine/Fixer.swift`, compiled in. It looks for the text with the best
 
     log P(text | what came before) - the price of explaining the keys
 
@@ -43,7 +43,7 @@ Type your own words with the reading live underneath, then correct what it got w
 - **Wait before changing text.** At sloppy 5.6% of words are wrong at their space and 2.5% by the line's end: later words settle earlier ones.
 - **Names and slang are the weak spot:** 6.1% wrong at fast on `odd.tsv`, 9.9% before the typed reading was kept. Clean typing is changed in 0.6% of words, mostly the writer's own typos, and in none on `odd.tsv`.
 - **What came before helps:** at wild, 12.5% wrong with the two lines before, 18.9% without.
-- **Key times aren't needed for accuracy, only for speed:** at wild 10.0% without them, 12.5% with, but reads took twice as long. Chords do need them (19.8% against 5.0%).
+- **Key times aren't needed:** one even gap of 60 ms does as well on real typing (18 words wrong of 577, 19 with the real times), so the app reads the field's text and logs no keys. A gap of 20 ms did worse (25). Chords do need real times (19.8% against 5.0%).
 - **Gemma and Kanana are close. Qwen 3.5 0.8B is less accurate and slower:** its recurrent state doesn't batch in llama.cpp (p95 lag 1 s at fast).
 
 ## Ideas weighed (19 December 2026, two advisors asked cold: GPT-6.3 Astra and Claude Fable 5.2)

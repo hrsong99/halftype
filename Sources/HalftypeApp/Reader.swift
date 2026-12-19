@@ -54,7 +54,7 @@ enum AX {
     /// Selects `text`, which ends at the caret and starts at `at` in the host's own offsets, and waits until the host shows exactly that
     /// selected: Chromium says yes to the request before its page has acted on it. Asked first where the caret is, so a host too busy to answer
     /// is never sent a selection. If it isn't confirmed, the caret goes back, even after a request that timed out: the host may still act on it,
-    /// and the next key would replace the line. All within the second after which the system turns a tap off.
+    /// and the next key would replace the line. A host that hangs holds the tap for under a second; the system turns one off that takes too long.
     static func select(_ e: AXUIElement, at: Int, _ text: String) -> Bool {
         let end = at + text.utf16.count, deadline = Date() + 0.2
         func selection() -> CFRange? { range(get(e, "AXSelectedTextRange")) }
@@ -69,7 +69,7 @@ enum AX {
                 usleep(4000)
             } while Date() < deadline
         }
-        _ = set(end, 0)
+        guard set(end, 0) else { return false }  // Queued all the same, and a host that doesn't answer can't confirm it.
         let back = Date() + 0.2
         while selection()?.length != 0, Date() < back { usleep(4000) }
         return false
