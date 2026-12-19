@@ -264,7 +264,6 @@ class KeyTap: @unchecked Sendable {
                 // Reads while it lands are on the way to the whole; a Tab pressed twice mustn't reach the app.
                 s.pending = (offered.before, offered.before + offered.new)
                 s.held = (offered.pid, Date() + s.holdFor)
-                s.typed += offered.new.count  // The writer's choice, as a Tab's words are.
             }
             if plan == nil, swap == nil { s.pending = nil }
             return decision
@@ -281,6 +280,7 @@ class KeyTap: @unchecked Sendable {
         // Nothing is typed unless the host shows exactly the old text selected, so a fix can't take any other.
         if let swap {
             if select(swap) {
+                state.withLock { $0.typed += swap.new.count }  // The writer's choice, as a Tab's words are. Not before: a paste would pass as typed.
                 onFixed?(swap.before + swap.new)
                 Inserter.insert(swap.new, post: post)
             } else { state.withLock { $0.pending = nil } }

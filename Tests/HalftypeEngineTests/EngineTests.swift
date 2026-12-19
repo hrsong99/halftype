@@ -295,3 +295,44 @@ private final class Read: @unchecked Sendable { var last: String?, count = 0 }
     #expect(run(engine, "Hello my", " fr") != nil)
     #expect(fix(line) != nil)
 }
+
+/// What fixing costs suggestions: invented lines typed at 110 ms a key, each key asking as `Watcher` does, with and without a fix read along.
+/// Needs an optimised build and nothing else running: `HALFTYPE_TIMING=1 HALFTYPE_MODEL=<gguf> swift test -c release -Xswiftc -enable-testing`.
+@Test(needsModel, .enabled(if: ProcessInfo.processInfo.environment["HALFTYPE_TIMING"] != nil)) func timesSuggestionsBesideAFix() throws {
+    let engine = try Engine(modelPath: modelPath!)
+    defer { engine.unload() }
+    let lines = ["can you tkae a look at the new settigns page befroe we ship it tomorow", "i think teh search is still too slwo when the list gets realy long",
+                 "lets move the meetign to thrusday so everyoen has time to read it", "it wokrs now but teh first load takse a few seconds on my old latpop"]
+    final class Times: @unchecked Sendable { let held = Mutex<(suggestions: [Double], fixes: [Double])>(([], [])) }
+    func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+    func type(_ line: String, fixing: Bool, _ times: Times) {
+        let began = now()
+        for n in 3...line.count {
+            while now() < began + Double(n) * 110 { usleep(500) }
+            let before = String(line.prefix(n)), prompt = Prompt.make(context: "Notes from the team.", field: Field(before: before)), asked = now()
+            if fixing { engine.fix(before, after: "Notes from the team.\n") { _ in if n == line.count { times.held.withLock { $0.fixes.append(now() - asked) } } } }
+            let box = First()
+            if !prompt.prefix.isEmpty {
+                engine.suggest(prefix: prompt.prefix, fragment: prompt.fragment, composing: "") { result in
+                    if result == nil || result?.gate != nil, box.take() { times.held.withLock { $0.suggestions.append(now() - asked) } }
+                }
+            }
+        }
+        let done = now()
+        while now() < done + 3000 { usleep(5000) }
+    }
+    let warm = Times(), alone = Times(), beside = Times()
+    type(lines[0], fixing: true, warm)
+    for line in lines { type(line, fixing: false, alone); type(line, fixing: true, beside) }
+    func say(_ name: String, _ all: [Double]) {
+        let s = all.sorted()
+        if !s.isEmpty { print("TIMING \(name): n=\(s.count) p50 \(Int(s[s.count / 2])) p95 \(Int(s[s.count * 95 / 100])) max \(Int(s.last!)) ms") }
+    }
+    say("suggestion alone", alone.held.withLock { $0.suggestions })
+    say("suggestion beside a fix", beside.held.withLock { $0.suggestions })
+    say("fixed line after the last key", beside.held.withLock { $0.fixes })
+}
+private final class First: @unchecked Sendable {
+    private let used = Atomic<Bool>(false)
+    func take() -> Bool { !used.exchange(true, ordering: .relaxed) }
+}

@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>loading</title>
+<!-- Fields for SwapLiveTests: T3's composer is tiptap (ProseMirror), so most are. The title carries what each editor itself holds, to check
+     against what Accessibility says. Invented text. How to run: README.md. -->
+<style>body{font:14px -apple-system;margin:16px;width:560px}.f{border:1px solid #bbb;border-radius:8px;padding:6px 10px;margin:8px 0;min-height:18px}.f p{margin:0 0 4px}.f:focus{outline:none;border-color:#555}.chip{background:#ddd;border-radius:4px;padding:0 4px}textarea{width:100%;font:14px -apple-system}</style>
+<div id="all"></div>
+<script type="module">
+import { Editor, Node } from "https://esm.sh/@tiptap/core@2"
+import StarterKit from "https://esm.sh/@tiptap/starter-kit@2"
+const Chip = Node.create({ name: "chip", group: "inline", inline: true, atom: true, renderHTML: () => ["span", { class: "chip", contenteditable: "false" }, "page.html"], parseHTML: () => [{ tag: "span.chip" }] })
+const line = "so teh wrold is round "
+const cases = {
+  one: `<p>${line}</p>`,
+  paragraphs: `<p>First paragraph here.</p><p>${line}</p>`,
+  blank: `<p>First paragraph.</p><p></p><p>Third, after a blank.</p><p>${line}</p>`,
+  code: `<p>Look at <code>let x = 1</code> and ${line}</p>`,
+  broken: `<p>Above a line break<br>${line}</p>`,
+  wrapped: `<p>${"This sentence is here to make the paragraph wrap over several lines. ".repeat(5)}${line}</p>`,
+  chip: `<p>Open <span class="chip"></span> and ${line}</p>`,
+  emoji: `<p>Nice 👍🏽 é and ${line}</p>`,
+}
+const read = {}
+for (const [id, html] of Object.entries(cases)) {
+  const at = document.createElement("div"); document.getElementById("all").append(at)
+  const editor = new Editor({ element: at, extensions: [StarterKit, Chip], editorProps: { attributes: { class: "f", "aria-label": id, role: "textbox", "aria-multiline": "true" } }, parseOptions: { preserveWhitespace: "full" }, content: html,
+    onFocus: ({ editor }) => setTimeout(() => editor.commands.focus("end"), 30) })
+  read[id] = () => editor.getText({ blockSeparator: "¶" })
+  editor.commands.setTextSelection(editor.state.doc.content.size)
+}
+const area = document.createElement("textarea"); area.ariaLabel = "area"; area.value = "First line.\n" + line; area.rows = 3; document.getElementById("all").append(area)
+area.onfocus = () => area.setSelectionRange(area.value.length, area.value.length)
+read.area = () => area.value.replaceAll("\n", "¶")
+setInterval(() => { document.title = "swap " + JSON.stringify(Object.fromEntries(Object.entries(read).map(([id, f]) => [id, f()]))) }, 50)
+</script></html>
