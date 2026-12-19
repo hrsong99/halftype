@@ -5,7 +5,8 @@ import Synchronization
 import notify
 
 /// The active tap, on its own thread. An accept is one transaction here: no AX, no queue, so nothing can come between the Tab
-/// and its text, and any other key or click disarms first, which leaves Tab the app's. Input means any event not marked as ours:
+/// and its text, and any other key or click disarms first, which leaves Tab the app's. A fix is the one exception: it must select
+/// what it replaces, so it waits for the host here, where the keys behind it wait too (`Swap`). Input means any event not marked as ours:
 /// another program's synthetic key counts too, which errs towards disarming.
 class KeyTap: @unchecked Sendable {
     enum Decision: Equatable {
@@ -40,11 +41,24 @@ class KeyTap: @unchecked Sendable {
         var drawing = 0
     }
 
+    /// A fix Tab would swap in: the caret's line ends in `old` at `at`, in the host's own offsets. Set only by a shown card.
+    struct Swap {
+        var pid: pid_t
+        var field: AXUIElement
+        var at: Int
+        var old: String
+        var new: String
+        /// The field up to `old`.
+        var before: String
+    }
+
     struct State {
         /// Moves on every input event, and on what moves a field under a snapshot: focus, window, scroll. A snapshot keeps the value from
         /// before its read, through every later step, and may arm only under that value. A hide alone doesn't move it: see `hideOnMain`.
         var generation = 0
         var armed: Armed?
+        /// Never with `armed`: one Tab, one meaning.
+        var swap: Swap?
         /// A syllable may be open, for hosts that don't report marked text: the last physical key was a letter, or a Backspace with one
         /// open. A click, an arrow, Return or a shortcut commits it. Wrong towards true would type a stray jamo after a committed syllable.
         var composing = false
@@ -81,6 +95,11 @@ class KeyTap: @unchecked Sendable {
             return (strokes, next.text, max(0, to.count - armed.before.count), Accept.words(armed.ghost, next))
         }
     }
+
+    /// Selects the text a fix replaces and says whether the host confirmed it. A fake in tests.
+    var select: (Swap) -> Bool = { AX.select($0.field, at: $0.at, $0.old) }
+    /// Given what the field holds up to the caret once the fix is in. Off this thread at once.
+    var onFixed: (@Sendable (_ text: String) -> Void)?
 
     static let tabKey: Int64 = 48, escapeKey: Int64 = 53, backspaceKey: Int64 = 51
     /// Marks our own events, which are no input. They don't come back to a session tap (`tapPostEvent`), and any that do pass untouched.
@@ -124,13 +143,13 @@ class KeyTap: @unchecked Sendable {
     func invalidate() {
         state.withLock {
             $0.generation += 1
-            $0.armed = nil
+            ($0.armed, $0.swap) = (nil, nil)
             $0.pending = nil
             $0.held = nil
         }
     }
 
-    func disarm() { state.withLock { $0.armed = nil } }
+    func disarm() { state.withLock { ($0.armed, $0.swap) = (nil, nil) } }
 
     /// Nil if Tab would reach us now, so a ghost could be taken. Secure Input keeps keys from a tap that stays present and enabled.
     var obstacle: Obstacle? {
@@ -150,7 +169,16 @@ class KeyTap: @unchecked Sendable {
     func arm(_ armed: Armed, generation: Int) -> Bool {
         state.withLock {
             guard $0.generation == generation else { return false }
-            $0.armed = armed
+            ($0.armed, $0.swap) = (armed, nil)
+            $0.held = nil
+            return true
+        }
+    }
+
+    func arm(_ swap: Swap, generation: Int) -> Bool {
+        state.withLock {
+            guard $0.generation == generation else { return false }
+            ($0.armed, $0.swap) = (nil, swap)
             $0.held = nil
             return true
         }
@@ -198,6 +226,7 @@ class KeyTap: @unchecked Sendable {
         var generation = 0
         var held = false
         var refused: Taught?
+        var swap: Swap?
         var whole = false
         var through: (drawing: Int, text: String)?
         var length = 0, units = [UniChar](repeating: 0, count: 4)
@@ -205,14 +234,15 @@ class KeyTap: @unchecked Sendable {
         let typed = String(utf16CodeUnits: units, count: length)
         let decision = state.withLock { s -> Decision in
             let armed = s.armed.flatMap { $0.pid == target ? $0 : nil }  // A key for another app is that app's.
-            let decision = Self.decide(type: type, keyCode: keyCode, flags: flags, armed: armed != nil)
+            let offered = s.swap.flatMap { $0.pid == target ? $0 : nil }
+            let decision = Self.decide(type: type, keyCode: keyCode, flags: flags, armed: armed != nil || offered != nil)
             if let only = s.only, armed != nil, target == getpid(), let key = decision.taught, key != only {
                 refused = key
                 return .pass
             }
             // A held Tab changes nothing, so it is no input: the draw already on its way still arms.
             // Not Shift-Tab, which goes back a field.
-            if armed == nil, type == .keyDown, keyCode == Self.tabKey, flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty,
+            if armed == nil, offered == nil, type == .keyDown, keyCode == Self.tabKey, flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty,
                let h = s.held, h.pid == target, Date() < h.until {
                 held = true
                 return decision
@@ -220,7 +250,7 @@ class KeyTap: @unchecked Sendable {
             s.held = nil
             s.generation += 1
             generation = s.generation
-            s.armed = nil
+            (s.armed, s.swap) = (nil, nil)
             if decision == .pass, let armed, Self.typesNext(armed, typed) { through = (armed.drawing, typed) }
             s.composing = Self.composes(after: s.composing, type: type, keyCode: keyCode, flags: flags)
             if case .accept(let all) = decision, let armed {
@@ -229,7 +259,14 @@ class KeyTap: @unchecked Sendable {
                 suggestion = armed.suggestion
                 drawing = armed.drawing
             }
-            if plan == nil { s.pending = nil }
+            if case .accept = decision, let offered {
+                swap = offered
+                // Reads while it lands are on the way to the whole; a Tab pressed twice mustn't reach the app.
+                s.pending = (offered.before, offered.before + offered.new)
+                s.held = (offered.pid, Date() + s.holdFor)
+                s.typed += offered.new.count  // The writer's choice, as a Tab's words are.
+            }
+            if plan == nil, swap == nil { s.pending = nil }
             return decision
         }
         if let refused {
@@ -241,6 +278,13 @@ class KeyTap: @unchecked Sendable {
             onAccept?(plan.added, plan.strokes?.count ?? plan.added, plan.words, suggestion, plan.strokes == nil ? plan.text : nil, drawing)
             onTaught?(whole ? .shiftTab : .tab)
         }
+        // Nothing is typed unless the host shows exactly the old text selected, so a fix can't take any other.
+        if let swap {
+            if select(swap) {
+                onFixed?(swap.before + swap.new)
+                Inserter.insert(swap.new, post: post)
+            } else { state.withLock { $0.pending = nil } }
+        }
         if decision == .reenable { reenable() }
         if case .dismiss(let swallow) = decision {
             onDismiss?()
@@ -249,12 +293,12 @@ class KeyTap: @unchecked Sendable {
         if held { return true }
         if let through { onTypedThrough?(through.drawing, through.text, generation) }
         // A held key's repeats aren't typing: they would count as keys and, 30 a second, as the user's speed.
-        if plan == nil, Self.types(type, event, flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+        if plan == nil, swap == nil, Self.types(type, event, flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
             state.withLock { $0.typed += 1 }
             onTyped?()
         }
         onInput?(generation)
-        return plan != nil || decision == .dismiss(swallow: true)
+        return plan != nil || swap != nil || decision == .dismiss(swallow: true)
     }
 
     /// Takes the tap now if it can, and from then on keeps to the permission: up when it's given, down when it goes, whichever
@@ -310,7 +354,7 @@ class KeyTap: @unchecked Sendable {
     func stop() {
         let (port, loop) = state.withLock { s in
             let running = (s.port, s.loop)
-            (s.port, s.loop, s.armed, s.pending, s.held) = (nil, nil, nil, nil, nil)
+            (s.port, s.loop, s.armed, s.swap, s.pending, s.held) = (nil, nil, nil, nil, nil, nil)
             s.generation += 1
             return running
         }

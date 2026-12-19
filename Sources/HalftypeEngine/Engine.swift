@@ -38,11 +38,13 @@ public final class Engine: @unchecked Sendable {
     /// Runs on the engine's queue when the model, once unloaded, can't be loaded again. Each request then says nil, as with nothing to suggest.
     private let onLoadFailure: @Sendable () -> Void
     private let queue = DispatchQueue(label: "halftype.engine", qos: .userInteractive)
-    private let latest = Atomic<Int>(0)
+    private let latest = Atomic<Int>(0), latestFix = Atomic<Int>(0)
     private let closed = Atomic<Bool>(false)
     private var model: OpaquePointer?
     private var ctx: OpaquePointer?
     private var vocab: Vocab?
+    /// Made at the first fix, over the same weights. Nil too for a model that can't, which `fixes` then remembers.
+    private var fixer: Fixer?, fixes = true
     /// The tokens in the model's memory right now.
     private var cached: [llama_token] = []
     /// False when the memory can't drop a suffix (recurrent state, as in Qwen 3.5). `checkpoint` then stands in for it.
@@ -83,10 +85,38 @@ public final class Engine: @unchecked Sendable {
 
     public func cancel() { latest.add(1, ordering: .sequentiallyConsistent) }
 
+    /// What `typed`, the end of a line after `context`, was meant as, or nil if it can't be read. A step at a time on the engine's queue, so a
+    /// suggestion asked for meanwhile waits for one step at most. Ask again with each key: a newer call ends this one, says nothing for it, and
+    /// goes on from where it got to.
+    public func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (String?) -> Void) {
+        let id = latestFix.add(1, ordering: .sequentiallyConsistent).newValue
+        // One even gap stands in for the keys' own times, which the field doesn't have: as accurate on real typing (bench/garble).
+        let keys = typed.utf8.enumerated().map { Fixer.Key(char: $1, ms: Float($0) * 60) }
+        guard keys.allSatisfy({ (32..<127).contains($0.char) }) else { return onResult(nil) }
+        queue.async { [self] in stepFix(id, keys, context, onResult) }
+    }
+
+    public func cancelFix() { latestFix.add(1, ordering: .sequentiallyConsistent) }
+
+    private func stepFix(_ id: Int, _ keys: [Fixer.Key], _ context: String, _ onResult: @escaping @Sendable (String?) -> Void) {
+        guard latestFix.load(ordering: .sequentiallyConsistent) == id, !closed.load(ordering: .sequentiallyConsistent) else { return }
+        // A suggestion loads the model, and reports if it can't.
+        guard fixes, let model else { return onResult(nil) }
+        if fixer == nil {
+            fixer = Fixer(model: model)
+            fixes = fixer != nil
+        }
+        guard let fixer else { return onResult(nil) }
+        do {
+            if let text = try fixer.advance(keys, after: context) { onResult(text) } else { queue.async { [self] in stepFix(id, keys, context, onResult) } }
+        } catch { onResult(nil) }
+    }
+
     /// Frees the model; the next `suggest` loads it again. Call it before the process exits: ggml's Metal device asserts
     /// at exit if a model is still loaded.
     public func unload() {
         cancel()
+        cancelFix()
         queue.sync { release() }
     }
 
@@ -97,6 +127,7 @@ public final class Engine: @unchecked Sendable {
     }
 
     private func release() {
+        fixer = nil  // Before the model it reads with.
         if let ctx { llama_free(ctx) }
         if let model { llama_model_free(model) }
         (ctx, model, vocab, cached, checkpoint) = (nil, nil, nil, [], nil)

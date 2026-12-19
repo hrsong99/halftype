@@ -257,3 +257,41 @@ extension Vocab {
         return bytes[e - 1] < 0x80 || need.agrees(tail: bytes[s..<e])
     }
 }
+
+@Test func aKeyTakenOutOfOrderFillsTheRun() {
+    #expect(Fixer.Used().using(2).using(0) == Fixer.Used(j: 1, mask: 1))
+    #expect(Fixer.Used(j: 1, mask: 1).using(1) == Fixer.Used(j: 3))
+    #expect(Fixer.Used().using(2).top == 2)
+}
+
+private final class Read: @unchecked Sendable { var last: String?, count = 0 }
+
+@Test(needsModel) func fixesALineAsItGrowsAndShrinks() throws {
+    let engine = try Engine(modelPath: modelPath!)
+    defer { engine.unload() }
+    func fix(_ typed: String, after context: String = "\n") -> String? {
+        let read = Read(), done = DispatchSemaphore(value: 0)
+        engine.fix(typed, after: context) { read.last = $0; done.signal() }
+        done.wait()
+        return read.last
+    }
+    let line = "teh meetign is at noon tomorow "
+    #expect(fix(line)?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true)
+    #expect(fix(line + "so dont be laet ")?.lowercased().contains("so don't be late") == true || fix(line + "so dont be laet ")?.lowercased().contains("so dont be late") == true)
+    // Keys taken back, within what is held and beyond it, and typed again.
+    for back in [6, 25] { #expect(fix(String(line.dropLast(back)) + line.suffix(back))?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true); _ = fix(String(line.dropLast(back))) }
+    #expect(fix(line)?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true)
+    #expect(fix("Priya ships it ")?.hasPrefix("Priya ships it") == true, "what's right stays, capitals too")
+    #expect(fix("한글") == nil, "not keys")
+
+    // Asked again with every key, only the last is answered, and a suggestion gets through in between.
+    let read = Read(), done = DispatchSemaphore(value: 0)
+    for n in 1...line.count { engine.fix(String(line.prefix(n)), after: "\n") { read.last = $0; read.count += 1; if n == line.count { done.signal() } } }
+    #expect(run(engine, "Hello my", " fr") != nil)
+    done.wait()
+    #expect(read.count <= 2 && read.last?.lowercased().hasPrefix("the meeting") == true)
+    engine.unload()
+    #expect(fix(line) == nil, "unloaded: a fix never loads the model by itself")
+    #expect(run(engine, "Hello my", " fr") != nil)
+    #expect(fix(line) != nil)
+}

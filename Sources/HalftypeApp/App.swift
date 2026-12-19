@@ -258,6 +258,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func pruneTyping() {
         if let months = keepTyping.months, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) { typing?.prune(before: cutoff) }
     }
+    /// A trial, with no setting in the window: the one app whose sloppy typing is fixed, by bundle id (`defaults write app.halftype.Halftype
+    /// fixIn <id>`). Nothing set: off, and no sign of it. The menu's item switches it, in that app only.
+    private var fixIn: String? { UserDefaults.standard.string(forKey: "fixIn") }
+    private var fixOn: Bool { UserDefaults.standard.object(forKey: "fixOn") as? Bool ?? true }
+    @objc private func toggleFix() {
+        UserDefaults.standard.set(!fixOn, forKey: "fixOn")
+        rebind()
+    }
+
     @Published var pausedApps = Set(UserDefaults.standard.stringArray(forKey: "pausedApps") ?? []) {
         didSet {
             UserDefaults.standard.set(Array(pausedApps), forKey: "pausedApps")
@@ -448,6 +457,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             watcher.unbind(binding: binding)
             return
         }
+        watcher.fixes.store(fixOn && fixIn != nil && front.bundleIdentifier == fixIn, ordering: .relaxed)
         binding += 1
         watcher.bind(pid: front.processIdentifier, binding: binding)
     }
@@ -711,6 +721,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             let pause = menu.addItem(withTitle: "Pause in \(front.localizedName ?? id)", action: #selector(togglePause), keyEquivalent: "")
             pause.state = pausedApps.contains(id) ? .on : .off
             pause.representedObject = id
+            if id == fixIn { menu.addItem(withTitle: "Fix Typing in \(front.localizedName ?? id)", action: #selector(toggleFix), keyEquivalent: "").state = fixOn ? .on : .off }
         }
         menu.addItem(.separator())
         if let line = line(for: why) { menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false }

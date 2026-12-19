@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Garble.swift against the llama.cpp Package.swift pins, fetches the public sentences, and runs each model in turn.
+# Builds main.swift and the app's Fixer.swift against the llama.cpp Package.swift pins, fetches the public sentences, and runs each model in turn.
 #   bench/garble/run.sh dev|test|<typed.jsonl> [model.gguf ...] [-- key=value ...]     RUN_PREFIX: a one-model-at-a-time lock wrapper
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(git -C "$here" rev-parse --show-toplevel)"
@@ -14,7 +14,7 @@ if [ ! -f "$work/test.tsv" ]; then
     curl -fsSL -o "$work/tm1.json" "$(grep -o 'https://[^"]*self-dialogs.json' "$repo/bench/compare/text.py")"
     python3 -I "$here/text.py" "$work/tm1.json" "$work"
 fi
-swiftc -O -swift-version 5 -F "$fw" -framework llama -Xlinker -rpath -Xlinker "$fw" "$here/Garble.swift" -o "$work/garble"
+swiftc -O -swift-version 5 -F "$fw" -framework llama -Xlinker -rpath -Xlinker "$fw" "$repo/Sources/HalftypeEngine/Fixer.swift" "$here/main.swift" -o "$work/garble"
 [ -n "${BUILD_ONLY:-}" ] && exit 0
 case "$1" in *.jsonl) set="$1";; *) set="$work/$1.tsv";; esac; shift; models=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do models+=("$1"); shift; done; [ $# -gt 0 ] && shift

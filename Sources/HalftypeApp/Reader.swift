@@ -51,6 +51,22 @@ enum AX {
         var r = CFRange(location: 0, length: length)
         return get(e, "AXStringForRange", AXValueCreate(.cfRange, &r)!) as? String
     }
+    /// Selects `text`, which ends at the caret and starts at `at` in the host's own offsets, and waits until the host shows exactly that
+    /// selected: Chromium says yes to the request before its page has acted on it. If it doesn't, the caret goes back and nothing is selected.
+    static func select(_ e: AXUIElement, at: Int, _ text: String, within wait: TimeInterval = 0.3) -> Bool {
+        func set(_ location: Int, _ length: Int) -> Bool {
+            var r = CFRange(location: location, length: length)
+            return own(e) { AXUIElementSetAttributeValue(e, "AXSelectedTextRange" as CFString, AXValueCreate(.cfRange, &r)!) == .success }
+        }
+        let length = text.utf16.count, deadline = Date() + wait
+        guard set(at, length) else { return false }
+        repeat {
+            if let now = get(e, "AXSelectedText") as? String, now.replacingOccurrences(of: "\u{00A0}", with: " ") == text { return true }
+            usleep(4000)
+        } while Date() < deadline
+        _ = set(at + length, 0)
+        return false
+    }
     static func bounds(_ e: AXUIElement, location: Int, length: Int) -> CGRect? {
         var r = CFRange(location: location, length: length)
         return rect(get(e, "AXBoundsForRange", AXValueCreate(.cfRange, &r)!))

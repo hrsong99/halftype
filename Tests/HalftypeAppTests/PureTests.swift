@@ -834,6 +834,17 @@ final class QuietPanel: GhostPanel {
         return fits.map { String(drawn.prefix($0)) } ?? drawn
     }
     override func orderFrontRegardless() {}
+    /// Never the real card, which would come up on the screen.
+    var fix: Fix?
+    override func show(_ fix: Fix, caret: CGRect, field: CGRect) -> Bool {
+        hideGhost()
+        self.fix = fix
+        return true
+    }
+    override func hideGhost() {
+        super.hideGhost()
+        fix = nil
+    }
 }
 
 final class CountingCompleter: Completer, @unchecked Sendable {
@@ -848,6 +859,13 @@ final class CountingCompleter: Completer, @unchecked Sendable {
     /// True answers word by word, as the engine streams once the first word has passed the gate.
     var streams = false
     init(_ text: String) { self.text = text }
+    /// What each line was meant as, and every line asked about.
+    var reading: (@Sendable (String) -> String?)?
+    let lines = Mutex<[[String]]>([])
+    func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (String?) -> Void) {
+        lines.withLock { $0.append([context, typed]) }
+        onResult(reading?(typed))
+    }
     func suggest(prefix: String, fragment: String, composing: String, onResult: @escaping @Sendable (Suggestion?) -> Void) {
         asks.add(1, ordering: .relaxed)
         onAsk?()
@@ -1070,6 +1088,93 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(await why(Field(before: "hello")) == (.blocked, 1))
         tap.blocked.withLock { $0 = nil }
         #expect(await why(Field(before: "hello")) { $0.read = { _ in nil } }.1 == 0, "the start, unreadable, is no change")
+    }
+    /// A watcher that fixes, on a field focused while empty.
+    func fixing(_ model: CountingCompleter) async -> Watcher {
+        let watcher = watcher(Field(before: ""), completer: model)
+        watcher.fixes.store(true, ordering: .relaxed)
+        watcher.pause = 0.02
+        watcher.scheduleUpdate()
+        await watcher.settle()
+        return watcher
+    }
+    /// As keys would bring it.
+    func type(_ text: String, _ watcher: Watcher, keys: Int? = nil) async {
+        let was = host.now.withLock { let was = $0.field.before; $0.field = Field(before: text); return was }
+        tap.state.withLock { $0.typed += keys ?? max(0, text.count - was.count); $0.generation += 1 }
+        watcher.scheduleUpdate()
+        await watcher.settle()
+        try? await Task.sleep(for: .milliseconds(60))
+        await watcher.settle()
+    }
+    func swap() -> KeyTap.Swap? { tap.state.withLock { $0.swap } }
+
+    @Test func aPauseOffersTheFixedLineAndTabSwapsIt() async throws {
+        let model = CountingCompleter(" there friend")
+        model.reading = { $0.replacingOccurrences(of: "wrold", with: "world").replacingOccurrences(of: "yuo", with: "you") }
+        let watcher = await fixing(model)
+        defer { watcher.hideNow() }
+        await type("hello world ", watcher)
+        #expect(swap() == nil && armed() != nil, "nothing to fix: the suggestion stays")
+        await type("hello wrold ", watcher)
+        let offer = try #require(swap())
+        #expect(offer.at == 7 && offer.old == "rold " && offer.new == "orld " && offer.before == "hello w")
+        #expect(armed() == nil && panel.fix?.words == ["hello", "world"], "one Tab, one meaning")
+
+        // Tab: the host confirms the selection, and only then is anything typed.
+        var posted = "", selected: KeyTap.Swap?
+        tap.select = { selected = $0; return true }
+        let tab = CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true)!
+        #expect(tap.handle(.keyDown, tab) { event in
+            var length = 0, units = [UniChar](repeating: 0, count: 32)
+            event.keyboardGetUnicodeString(maxStringLength: 32, actualStringLength: &length, unicodeString: &units)
+            if event.type == .keyDown { posted += String(utf16CodeUnits: units, count: length) }
+        }, "the app never sees that Tab")
+        #expect(selected?.old == "rold " && posted == "orld ")
+        #expect(tap.handle(.keyDown, tab) { _ in }, "nor a second one right after")
+        await type("hello world ", watcher)
+        #expect(swap() == nil && armed() != nil, "suggestions go on from the fixed line")
+        await type("hello world yuo ", watcher)
+        #expect(model.lines.withLock { $0.last } == ["\nhello world", " yuo "], "what was fixed isn't read again")
+        #expect(swap()?.old == "uo ")
+    }
+    @Test func aHostThatDoesNotConfirmKeepsItsText() async {
+        let model = CountingCompleter("")
+        model.reading = { _ in "hello world" }
+        let watcher = await fixing(model)
+        defer { watcher.hideNow() }
+        await type("hello wrold ", watcher)
+        tap.select = { _ in false }
+        var posted = 0
+        #expect(swap() != nil)
+        #expect(tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true)!) { _ in posted += 1 })
+        #expect(posted == 0 && tap.state.withLock { $0.pending == nil })
+    }
+    @Test func typingOnEscAndOtherTextLeaveTheLineAlone() async {
+        let model = CountingCompleter(" there friend")
+        model.reading = { $0.replacingOccurrences(of: "wrold", with: "world") }
+        let watcher = await fixing(model)
+        defer { watcher.hideNow() }
+        await type("hello wrold ", watcher)
+        #expect(swap() != nil)
+        #expect(!tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!) { _ in })
+        #expect(swap() == nil, "a key typed on is the app's, and the offer is gone before it lands")
+        await type("hello wrold a ", watcher)
+        #expect(swap() != nil)
+        #expect(tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!) { _ in }, "Esc is ours while a fix shows")
+        await watcher.settle()
+        #expect(panel.fix == nil)
+        await type("hello wrold a b ", watcher)
+        #expect(swap() == nil && model.lines.withLock { $0.last } == ["\nhello wrold a", " b "], "what Esc turned down isn't offered again")
+        await type("hello wrold a b hello wrold pasted ", watcher, keys: 1)
+        #expect(swap() == nil, "a paste is left alone")
+        await type("", watcher)
+        await type("a wrold ", watcher)
+        #expect(swap() != nil, "a new message starts afresh")
+        watcher.fixes.store(false, ordering: .relaxed)
+        let asked = model.lines.withLock { $0.count }
+        await type("a wrold wrold ", watcher)
+        #expect(swap() == nil && model.lines.withLock { $0.count } == asked, "off: never asked")
     }
     @Test func aFieldThatStopsBeingReadableSaysSo() async {
         let seen = Mutex<Watcher.Why?>(nil)
