@@ -1127,9 +1127,9 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         }
     }
     /// The field changed by other means than keys: an undo, a paste, a message sent.
-    func put(_ before: String, _ watcher: Watcher) async {
-        host.now.withLock { $0.field = Field(before: before) }
-        tap.state.withLock { $0.generation += 1; $0.swap = nil; $0.pending = nil }
+    func put(_ before: String, after: String = "", _ watcher: Watcher) async {
+        host.now.withLock { $0.field = Field(before: before, after: after) }
+        tap.state.withLock { $0.generation += 1; $0.swap = nil; $0.pending = nil; $0.recent = "" }
         watcher.scheduleUpdate()
         await watcher.settle()
     }
@@ -1182,6 +1182,30 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
             await watcher.settle()
         }
         #expect(text == "so the world ")
+    }
+    /// Text the caret only passes, by an arrow key, isn't text just typed.
+    @Test func whatTheCaretMovesPastIsLeftAlone() async throws {
+        let (watcher, _) = await fixing(["teh": "the"], pause: 0.01)
+        defer { watcher.hideNow() }
+        // A draft that opens with the caret at its start, then End.
+        watcher.fixes.store(false, ordering: .relaxed)
+        await put("", after: "teh cat sat ", watcher)
+        watcher.fixes.store(true, ordering: .relaxed)
+        watcher.redraw()
+        await watcher.settle()
+        await put("teh cat sat ", watcher)
+        try await Task.sleep(for: .milliseconds(100))
+        await watcher.settle()
+        #expect(text == "teh cat sat ", "\(text)")
+        // Up and Down.
+        await put("", after: "teh cat sat ", watcher)
+        await put("teh cat sat ", watcher)
+        try await Task.sleep(for: .milliseconds(100))
+        await watcher.settle()
+        #expect(text == "teh cat sat ", "\(text)")
+        // What's typed there is still put right.
+        await type("on teh mat ", watcher)
+        #expect(text == "teh cat sat on the mat ", "\(text)")
     }
     /// Both seen live: the watcher armed a fix again while it was going in, and keys let go together were counted before their letters showed.
     @Test func aFixGoesInOnceAndABurstIsNoPaste() async {

@@ -74,7 +74,7 @@ final class Watcher: @unchecked Sendable {
     /// The focused field's start that fixing is done with. Nil where nothing is fixed.
     private var done: Done?
     /// The field at the last read, with the keys typed and the clicks and shortcuts by then, which tell a paste and what may be formatted.
-    private var seen: (text: String, keys: Int, strayed: Int) = ("", 0, 0)
+    private var seen: (text: String, caret: Int, keys: Int, strayed: Int) = ("", 0, 0, 0)
     /// A read is out: the next waits for it, or fast typing would end each one before it has an answer. Its number, so one let go is ignored.
     private var fixing = false, fixRequest = 0
     /// Fixes found and not yet in, and the field they were found in: one that has settled, and the rest for a pause or a Return.
@@ -401,23 +401,24 @@ final class Watcher: @unchecked Sendable {
     /// What was there at focus or came by paste is left alone, and so is what the writer went back to, which may say what their words are.
     private func follow(_ field: Field, in focused: AXUIElement) {
         guard fixes.load(ordering: .relaxed), pid != getpid() else { return leaveField() }
-        let (typed, strayed) = tap.state.withLock { ($0.typed, $0.strayed) }, text = field.before + field.after
+        let (typed, strayed) = tap.state.withLock { ($0.typed, $0.strayed) }, text = field.before + field.after, caret = field.before.count
         if done == nil || field.before.isEmpty {  // Just focused, or emptied, as when a message is sent.
             leaveField()
-            if writes(focused) { (done, seen) = (Done(field.before), (text, typed, strayed)) }
+            if writes(focused) { (done, seen) = (Done(field.before), (text, caret, typed, strayed)) }
             return
         }
         // Added to all of the text: a caret that went back and returned adds nothing.
         let added = Visit.added(from: seen.text, to: text)?.text ?? "", pasted = Visit.pasted(added, keys: typed - seen.keys)
         teach(done!.follow(before: field.before, after: field.after, pasted: pasted))
-        // Fixes are typed back as plain text, so nothing from before a paste or anything that may have formatted it is (`strayed`).
-        let stop = pasted || strayed != seen.strayed
+        // Fixes are typed back as plain text, so nothing from before a paste or anything that may have formatted it is (`strayed`), nor
+        // what the caret only moved past: further on than what was added takes it.
+        let stop = pasted || strayed != seen.strayed || caret - seen.caret > added.count
         if stop {
             done!.settle(field.before)
             dropFix()
         }
         // Keys pass us before their letters show, so those not in the text yet still count at the next read.
-        seen = (text, stop ? typed : max(typed - Fix.recent, min(typed, seen.keys + added.count)), strayed)
+        seen = (text, caret, stop ? typed : max(typed - Fix.recent, min(typed, seen.keys + added.count)), strayed)
     }
 
     private func teach(_ lessons: [Done.Lesson]) {
