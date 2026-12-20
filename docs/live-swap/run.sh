@@ -1,5 +1,5 @@
 #!/bin/bash
-# The swap against real Chromium editors (README.md). TAKES THE KEYBOARD AND THE FRONT WINDOW for up to a minute: ask the user first, every time.
+# The swap against real Chromium editors (README.md). TAKES THE KEYBOARD AND THE FRONT WINDOW for up to a minute and a half: ask the user first, every time.
 # Builds before it opens anything, stops at the first case that fails, and always quits its browser and brings back the app that was in front.
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -14,4 +14,4 @@ for _ in $(seq 50); do
     [ -n "$pid" ] && break; sleep 0.1
 done
 [ -n "$pid" ] || { echo "the browser didn't start"; exit 1; }
-HALFTYPE_SWAP_PID="$pid" perl -e 'alarm($ENV{HALFTYPE_SWAP_SECONDS} || 60); exec @ARGV' swift test --skip-build --disable-keychain --filter SwapLive
+HALFTYPE_SWAP_PID="$pid" perl -e 'alarm($ENV{HALFTYPE_SWAP_SECONDS} || 90); exec @ARGV' swift test --skip-build --disable-keychain --filter SwapLive

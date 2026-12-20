@@ -20,7 +20,7 @@ A menu-bar Mac app: inline Korean and English suggestions from a local model. Re
 - Private-window checks: `scripts/e2e.sh`, plus `--onboarding` (first lesson after the grant), `--races` (30 s, for one failing check), `--measure <gguf>`, `--flicker`, `--engine <gguf>`. `--ime` switches the system's input source and needs the user idle.
 - **`scripts/e2e.sh` takes the user's keyboard and cursor focus while it runs. Ask them first, every time.** A 60 s pause in typing doesn't mean they have stopped using the Mac. Unit tests and reviews don't take focus; nothing else you run should.
 - **`bench/compare/run.sh` (the typing comparison with other apps) takes the keyboard, pointer, front window and input source for ~40 minutes and launches rival apps. Ask first, every time;** `--check` is safe.
-- **`docs/live-swap/run.sh` (the typing fix's swap, in real web editors) takes the keyboard and front window for up to a minute. Ask first, every time.** A new ego lite instance comes to the front even with `open -g`.
+- **`docs/live-swap/run.sh` (the typing fix's swap, in real web editors) takes the keyboard and front window for up to a minute and a half. Ask first, every time.** A new ego lite instance comes to the front even with `open -g`.
 - Window PNGs with no focus taken: `HALFTYPE_SHOTS=<dir> swift test --disable-keychain --filter WindowShots`. What they can't show, and the shots that can: `docs/ui.md`.
 - How a ghost sits in a web page, with no focus taken: `docs/live-fonts/README.md`, last section.
 - Release: write `docs/releases/<v>.md`, then `scripts/release.sh <v>` (refuses a dirty tree). From a worktree, signing, John's own copy: `~/Synced/tooling-notes/halftype-release.md`.
