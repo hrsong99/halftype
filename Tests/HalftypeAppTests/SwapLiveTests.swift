@@ -121,6 +121,10 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
         let expected = before + "the end of the world is the end "
         let landed = await wait(3) { watcher.scheduleUpdate(); return truth(id) == expected }
         print("\(id), \(gap) ms a key: \(went.withLock { "\($0.in) swaps, \($0.refused) refused, held the keys for \($0.ms) ms" })")
+        if !landed {  // Where the path stopped: invented text, so it can be printed.
+            let s = tap.state.withLock { "generation \($0.generation), keys typed \($0.typed), last typed \(String(reflecting: $0.recent)), a fix armed \($0.swap != nil), pending \($0.pending != nil)" }
+            print("\(id): \(s), can take \(tap.canTake), lines read \(model.lines.withLock { $0.suffix(3) }), field \(String(reflecting: Reader.read(e)?.field.before.suffix(60)))")
+        }
         try #require(landed, "\(id) holds \(truth(id) ?? "nothing")")
         Self.failed = false
         watcher.hideNow()

@@ -1101,7 +1101,7 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
             }
         }
         tap.nudge = { [self] in
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: 127, keyDown: true)!
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: KeyTap.fixKey, keyDown: true)!
             event.setIntegerValueField(.eventSourceUserData, value: KeyTap.fixEvent)
             _ = tap.handle(.keyDown, event, post: insert)
             watcher.scheduleUpdate()

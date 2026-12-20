@@ -114,9 +114,10 @@ class KeyTap: @unchecked Sendable {
     var onFixed: (@Sendable (_ swap: Swap, _ done: Bool) -> Void)?
     /// Has the armed fix go in now. The swap must happen in the tap's callback: what we post there goes ahead of every key waiting behind it,
     /// and from anywhere else a key could land on the selected text first. So this sends a key of our own through the stream for `handle` to meet,
-    /// in its turn among the user's. No key has its code, and it holds no text, should it ever get past us.
+    /// in its turn among the user's. No key has its code, and it holds no text, should it ever get past us. Not 127, as unused: macOS drops that one
+    /// before any tap sees it (probed 2026-12-20; 250 and 255 arrive within a millisecond, mark and all).
     var nudge: () -> Void = {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 127, keyDown: true) else { return }
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: KeyTap.fixKey, keyDown: true) else { return }
         event.keyboardSetUnicodeString(stringLength: 0, unicodeString: nil)
         event.setIntegerValueField(.eventSourceUserData, value: KeyTap.fixEvent)
         event.post(tap: .cgSessionEventTap)
@@ -127,6 +128,7 @@ class KeyTap: @unchecked Sendable {
     static let ownEvent: Int64 = 0x49544441
     /// Marks `nudge`'s.
     static let fixEvent: Int64 = 0x49544442
+    static let fixKey: CGKeyCode = 255
     static let returnKeys: Set<Int64> = [36, 76]
 
     let state = Mutex(State())
