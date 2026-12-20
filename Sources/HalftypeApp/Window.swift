@@ -653,7 +653,7 @@ private struct SavedTyping: View {
     static let explained = "If you get Personal Model, it learns from what you've already written, so it's good from day one. Kept: what you add to a field, with the text on screen before it. Never passwords, paused apps or pastes. Encrypted with a key in your Keychain; sent only for a training you start."
 
     private var note: String {
-        if failed { return "Couldn't delete all of it. Try again, or remove typing.sealed in Application Support." }
+        if failed { return "Couldn't delete all of it. Try again, or remove the .sealed files in Application Support." }
         guard let summary else { return exists ? "Saved, but the Keychain didn't open it." : "Nothing saved yet." }
         let range = summary.from.formatted(date: .abbreviated, time: .omitted) + " – " + summary.to.formatted(date: .abbreviated, time: .omitted)
         return "\(summary.count.formatted()) saved, \(range)"
@@ -887,6 +887,7 @@ private struct AppsPage: View {
 /// How much it suggests, and how you take it.
 private struct SuggestionsPage: View {
     @ObservedObject var app: App
+    @State private var wordsStay = false
     var body: some View {
         Plain(title: "Suggestions", note: "How much it suggests, and how you take it.") {
             // One line, for the choice made, not a sentence for every choice (docs/design/settings-pages round 2, B).
@@ -908,8 +909,8 @@ private struct SuggestionsPage: View {
                 Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden().disabled(!app.modelFixes && !app.fixesTyping)
             }
             if !app.ownWords.isEmpty {
-                Row(title: "Your Words", note: "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
-                    Button("Forget All") { app.forgetWords() }
+                Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
+                    Button("Forget All") { wordsStay = !app.forgetWords() }
                 }
                 .help(app.ownWords.reversed().joined(separator: ", "))
                 .padding(.leading, 16)

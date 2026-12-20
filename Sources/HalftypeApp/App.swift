@@ -273,11 +273,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     /// Sealed as saved typing is, in a file of its own; a record "-word" takes one back.
     @Published private(set) var ownWords: [String] = [] { didSet { let words = ownWords, watcher = watcher; watcher.queue.async { watcher.mine = words } } }
     private lazy var wordFile: Typing? = App.tallyFile == nil ? nil : Typing(file: App.support.appendingPathComponent("words.sealed"), deleteKey: { true })
+    /// The last Forget All: a load or a lesson begun before it, still on its way, mustn't bring its words back.
+    private var wordsForgotten = Date.distantPast
     func loadWords() {
+        let asked = Date()
         loading.async { [self] in
             guard let file = DispatchQueue.main.sync(execute: { wordFile }), file.exists else { return }
             let words = App.words(file.all().map(\.text))
-            DispatchQueue.main.async { self.ownWords = words }
+            DispatchQueue.main.async { if asked > self.wordsForgotten { self.ownWords = App.words(words + self.ownWords) } }
         }
     }
     static func words(_ records: [String]) -> [String] {
@@ -288,18 +291,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     }
     /// A word they typed and a fix took away is theirs, whatever it is. One put in by hand is only if the Mac's dictionary hasn't got it: the
     /// model knows the rest. One taken back for another was no word of theirs.
-    func learn(_ lessons: [Done.Lesson]) {
+    func learn(_ lessons: [Done.Lesson], at taught: Date = Date()) {
+        guard taught > wordsForgotten else { return }
         for lesson in lessons {
             var records = ownWords.contains { $0.lowercased() == lesson.instead } ? ["-" + lesson.instead] : []
             let known = NSSpellChecker.shared.checkSpelling(of: lesson.word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
             if lesson.restored || !known, !ownWords.contains(lesson.word) { records.append(lesson.word) }
-            for text in records { wordFile?.append(Typing.Record(date: Date(), context: "", text: text), began: Date()) }
+            for text in records { wordFile?.append(Typing.Record(date: Date(), context: "", text: text), began: taught) }
             if !records.isEmpty { ownWords = App.words(ownWords + records) }
         }
     }
+    /// False if the file is still there: its words then stay on show, as they'd be back at the next launch.
     @discardableResult func forgetWords() -> Bool {
+        guard wordFile?.deleteAll() ?? true else { return false }
+        wordsForgotten = Date()
         ownWords = []
-        return wordFile?.deleteAll() ?? true
+        watcher.dropEdit()
+        return true
     }
 
     @Published var pausedApps = Set(UserDefaults.standard.stringArray(forKey: "pausedApps") ?? []) {
@@ -347,7 +355,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         }
         onboarding = !defaults.bool(forKey: "onboarded")
         applySaving()
-        watcher.onLessons = { [weak self] lessons in DispatchQueue.main.async { self?.learn(lessons) } }
+        watcher.onLessons = { [weak self] lessons in
+            let taught = Date()
+            DispatchQueue.main.async { self?.learn(lessons, at: taught) }
+        }
         loadWords()
         watcher.onVisit = { [weak self] context, text, began in self?.typing?.append(Typing.Record(date: Date(), context: context, text: text), began: began) }
         pruneTyping()

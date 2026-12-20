@@ -417,6 +417,9 @@ final class Watcher: @unchecked Sendable {
         if !lessons.isEmpty { onLessons?(lessons) }
     }
 
+    /// Words were forgotten: an edit under way mustn't teach one of them again.
+    func dropEdit() { queue.async { [self] in done = nil; leaveField() } }
+
     private func leaveField() {
         if var left = done { teach(left.leave()) }
         (done, settledFix, endingFix, refusals) = (nil, nil, nil, 0)

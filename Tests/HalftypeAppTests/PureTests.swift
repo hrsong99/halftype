@@ -1224,6 +1224,26 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         await type("teh cat sat ", watcher)
         #expect(text == "teh cat sat " && model.lines.withLock { $0.count } == reads, "off, or a search box: never asked")
     }
+    @Test func aWordForgottenIsNotTaughtAgainByWhatCameBefore() async {
+        let (watcher, _) = await fixing(["jiwon": "join"])
+        defer { watcher.hideNow() }
+        let told = Mutex<[Done.Lesson]>([])
+        watcher.onLessons = { lessons in told.withLock { $0 += lessons } }
+        await type("ask jiwon now ", watcher)
+        await put("ask jiwon", watcher)  // Back in it, not past it yet.
+        watcher.dropEdit()
+        await put("", watcher)
+        #expect(told.withLock { $0.isEmpty })
+
+        let app = App(tap: FakeTap()), before = Date(), word = Done.Lesson(word: "jiwon", instead: "join", restored: true)
+        app.learn([word])
+        #expect(app.ownWords == ["jiwon"])
+        #expect(app.forgetWords())
+        app.learn([word], at: before)
+        #expect(app.ownWords.isEmpty, "a lesson still on its way when they were forgotten")
+        app.learn([word])
+        #expect(app.ownWords == ["jiwon"])
+    }
     @Test func learntWordsAreReadBackInOrderLessThoseTakenBack() {
         #expect(App.words(["jiwon", "kubectl", "-jiwon", "Priya", "priya"]) == ["kubectl", "priya"])
         #expect(App.writesCode("com.jetbrains.intellij") && App.writesCode("com.apple.Terminal") && !App.writesCode("com.t3tools.t3code"))
