@@ -50,6 +50,8 @@ public struct Fix: Equatable, Sendable {
     public static func isCode(_ word: String) -> Bool { core(word).contains { "@#/\\`*_<>{}[]|~:".contains($0) } }
     /// A number, an amount, a code or a site: a slip in one can't be told from how it should be.
     private static func isExact(_ word: String) -> Bool { core(word).contains { $0.isNumber || $0 == "." } }
+    /// Typed, it may turn what's around it into formatting.
+    public static func marksUp(_ typed: String) -> Bool { typed.contains { "`*_~[]".contains($0) } }
     private static func core(_ word: String) -> Substring {
         var word = word[...]
         while let last = word.last, ".,:;!?)\"'’”".contains(last) { word.removeLast() }
@@ -85,10 +87,12 @@ public struct Fix: Equatable, Sendable {
 
     /// Whether a field that reads `before` shows all that was typed. A key can be past us and not yet in the field, and a fix made without it would
     /// lose it or put it in the wrong place. `typed`: the last characters typed with nothing else done since. False when it can't be told: too few
-    /// of them, the host changed them, or they repeat, so that one missing wouldn't show.
-    public static func shows(_ before: String, typed: String) -> Bool {
+    /// of them, the host changed them, or they repeat, so that one missing wouldn't show. After a pause (`quiet`) the last few are enough, but not fewer: a
+    /// page can hang for longer than that and still answer for what it held.
+    public static func shows(_ before: String, typed: String, quiet: Bool = false) -> Bool {
         func plain(_ text: some StringProtocol) -> [Character] { text.lowercased().map { $0 == "\u{00A0}" ? " " : key($0) ?? $0 } }
-        let typed = plain(typed), end = typed.suffix(8)
+        let typed = plain(typed), end = typed.suffix(8), few = typed.suffix(3)
+        if quiet { return plain(before.suffix(few.count)) == Array(few) }
         guard end.count >= 3, plain(before.suffix(8)).suffix(end.count) == end else { return false }
         return !(1...8).contains { missing in
             let known = min(end.count, typed.count - missing)

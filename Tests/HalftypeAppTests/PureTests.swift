@@ -1210,6 +1210,38 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         try? await Task.sleep(for: .milliseconds(60))
         await watcher.settle()
         #expect(text == "send teh cat ")
+
+        await put("", watcher)
+        watcher.pause = 10
+        await type("teh `wrold", watcher)
+        let tick = CGEvent(keyboardEventSource: nil, virtualKey: 50, keyDown: true)!
+        tick.keyboardSetUnicodeString(stringLength: 1, unicodeString: Array("`".utf16))
+        _ = tap.handle(.keyDown, tick, post: insert)
+        host.now.withLock { $0.field.before = "teh wrold" }  // The editor made it code.
+        watcher.scheduleUpdate()
+        await watcher.settle()
+        watcher.pause = 0.02
+        await type(" is teh end ", watcher)
+        #expect(await soon { text == "teh wrold is the end " }, "\(text)")
+    }
+    /// The page hangs with a key on its way for longer than a pause, and answers for what it held.
+    @Test func aPauseDoesNotProveTheLastKeyLanded() async {
+        let (watcher, _) = await fixing(["teh": "the"], pause: 0.02)
+        defer { watcher.hideNow() }
+        let swaps = Atomic<Int>(0), select = tap.select
+        tap.select = { swaps.add(1, ordering: .relaxed); return select($0) }
+        await type("so teh", watcher)
+        let key = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true)!
+        key.keyboardSetUnicodeString(stringLength: 1, unicodeString: Array(" ".utf16))
+        _ = tap.handle(.keyDown, key, post: insert)
+        watcher.redraw()
+        await watcher.settle()
+        try? await Task.sleep(for: .milliseconds(80))
+        await watcher.settle()
+        #expect(text == "so teh" && swaps.load(ordering: .relaxed) == 0)
+        insert(key)
+        watcher.scheduleUpdate()
+        #expect(await soon { text == "so the " }, "\(text)")
     }
     @Test func returnPicksFromAMentionMenuUntouched() async {
         let (watcher, _) = await fixing(["teh": "the"])

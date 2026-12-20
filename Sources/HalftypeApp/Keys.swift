@@ -80,7 +80,7 @@ class KeyTap: @unchecked Sendable {
         var typed = 0
         /// The last characters typed with nothing else done since, not even a Backspace, for `Fix.shows`.
         var recent = "" { didSet { if recent.count > Fix.recent { recent = String(recent.suffix(Fix.recent)) } } }
-        /// Clicks and shortcuts, any of which may have formatted, pasted or moved something.
+        /// Clicks, shortcuts, a Return or Tab that may have picked from a menu, and marks like a backtick: any may have formatted, pasted or moved something.
         var strayed = 0
         /// `pending` is a fix's, whose old text is selected for a moment.
         var selected = false
@@ -200,10 +200,10 @@ class KeyTap: @unchecked Sendable {
         }
     }
 
-    /// False too if a key may still be on its way into the field, which `quiet`, a pause with no input, rules out.
+    /// False too if a key may still be on its way into the field. `quiet`: after a pause with no input.
     func arm(_ swap: Swap, generation: Int, quiet: Bool) -> Bool {
         state.withLock {
-            guard $0.generation == generation, quiet || Fix.shows(swap.before + swap.old, typed: $0.recent) else { return false }
+            guard $0.generation == generation, Fix.shows(swap.before + swap.old, typed: $0.recent, quiet: quiet) else { return false }
             $0.swap = swap
             return true
         }
@@ -307,7 +307,8 @@ class KeyTap: @unchecked Sendable {
                 s.swap?.new += typed
             }
             if typed.isEmpty { s.recent = "" } else { s.recent += typed }
-            if type != .keyDown || !flags.intersection([.maskCommand, .maskControl]).isEmpty { s.strayed += 1 }
+            if type != .keyDown || !flags.intersection([.maskCommand, .maskControl]).isEmpty || Fix.marksUp(typed)
+                || decision == .pass && (keyCode == Self.tabKey || Self.returnKeys.contains(keyCode)) { s.strayed += 1 }
             if decision == .pass, let armed, Self.typesNext(armed, typed) { through = (armed.drawing, typed) }
             s.composing = Self.composes(after: s.composing, type: type, keyCode: keyCode, flags: flags)
             if case .accept(let all) = decision, let armed {

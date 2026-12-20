@@ -59,6 +59,8 @@ import Testing
     #expect(Fix.shows("it\u{2019}s\u{00A0}teh World", typed: "it's teh world"), "curled, capitalised or with a hard space by the host")
     #expect(!Fix.shows("hahahahahahahaha", typed: "hahahahahahahaha"), "two more could be missing, and it would look the same")
     #expect(!Fix.shows("the", typed: "e") && !Fix.shows("the", typed: ""), "after a click or a Backspace, too few to tell")
+    #expect(!Fix.shows("so teh worl", typed: "so teh world", quiet: true) && !Fix.shows("so wil", typed: "so will", quiet: true), "a page that hangs, after a pause")
+    #expect(Fix.shows("hahahahahahahaha", typed: "hahahahahahahaha", quiet: true) && Fix.shows("the", typed: "", quiet: true))
 }
 
 @Test func theContextIsCutInSteps() {

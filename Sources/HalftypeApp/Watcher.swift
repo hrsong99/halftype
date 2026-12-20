@@ -413,7 +413,7 @@ final class Watcher: @unchecked Sendable {
         }
         let pasted = Visit.pasted(Visit.added(from: seen.text, to: field.before)?.text ?? "", keys: typed - seen.keys)
         teach(done!.follow(before: field.before, after: field.after, pasted: pasted))
-        // Fixes are typed back as plain text, so nothing from before a paste, a click or a shortcut is.
+        // Fixes are typed back as plain text, so nothing from before a paste or anything that may have formatted it is (`strayed`).
         if pasted || strayed != seen.strayed {
             done!.settle(field.before)
             dropFix()
