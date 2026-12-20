@@ -111,7 +111,7 @@ public final class Engine: @unchecked Sendable {
             // A space or a full stop ends the last word; after anything else there may be more of it.
             let whole = keys.last.map { !Fixer.isLetter(Fixer.lower($0)) && !(48...57).contains($0) && $0 != 39 } ?? false
             func reading(_ end: (text: String, keys: Int)?) -> Fix.Reading? { end.map { Fix.Reading(text: $0.text, keys: $0.keys) } }
-            onResult(Fix.Answer(settled: reading(fixer.settled(whole: whole)), ending: reading(fixer.ending(whole: whole))))
+            onResult(Fix.Answer(settled: reading(fixer.settled(whole: whole)), likely: reading(fixer.likely()), ending: reading(fixer.ending(whole: whole))))
         } catch { onResult(nil) }
     }
 

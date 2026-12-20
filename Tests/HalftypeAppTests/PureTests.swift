@@ -850,6 +850,8 @@ final class CountingCompleter: Completer, @unchecked Sendable {
     init(_ text: String) { self.text = text }
     /// The words it puts right, as `Fixer` would: a word has settled once another has followed it. And every line asked about.
     var slips: [String: String] = [:]
+    /// True is likely right about a word as soon as it ends, as `Fixer` mostly is; false waits for the next.
+    var guesses = false
     /// Told of each answer, to hold it back as a model that takes its time would.
     var answering: (@Sendable (_ answer: @escaping @Sendable () -> Void) -> Void) = { $0() }
     let lines = Mutex<[[String]]>([])
@@ -859,7 +861,7 @@ final class CountingCompleter: Completer, @unchecked Sendable {
         func reading(_ end: Int?) -> Fix.Reading? {
             end.map { Fix.Reading(text: typed.prefix($0).split(separator: " ", omittingEmptySubsequences: false).map { slips[String($0)] ?? String($0) }.joined(separator: " "), keys: $0) }
         }
-        let answer = Fix.Answer(settled: reading(ends.dropLast().last), ending: reading(ends.last))
+        let answer = Fix.Answer(settled: reading(ends.dropLast().last), likely: guesses ? reading(ends.last) : nil, ending: reading(ends.last))
         answering { onResult(answer) }
     }
     func suggest(prefix: String, fragment: String, composing: String, onResult: @escaping @Sendable (Suggestion?) -> Void) {
@@ -1148,6 +1150,60 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(text == "so the world is round")
         #expect(armed() != nil, "suggestions go on from the fixed line")
         #expect(model.lines.withLock { $0.last } == ["\nso the world", " is round"], "what has settled is context, not read again")
+    }
+    @Test func aLikelyFixGoesInAtTheSpaceAndMayChangeOnceMore() async {
+        let (watcher, model) = await fixing(["teh": "the", "wether": "whether"])
+        defer { watcher.hideNow() }
+        let lessons = Mutex<[Done.Lesson]>([])
+        watcher.onLessons = { new in lessons.withLock { $0 += new } }
+        model.guesses = true
+        await type("so teh ", watcher)
+        #expect(text == "so the ", "\(text)")
+        await type("wether ", watcher)
+        #expect(text == "so the whether ", "\(text)")
+        model.slips["wether"] = "weather"
+        await type("is", watcher)
+        #expect(text == "so the weather is", "read again from the keys, not from the guess: \(text)")
+        await type(" nice d", watcher)
+        #expect(text == "so the weather is nice d", "\(text)")
+        #expect(model.lines.withLock { $0.last?.first } == "\nso the weather is", "then it's settled")
+        #expect(lessons.withLock { $0.isEmpty }, "none of it was the writer going back")
+    }
+    /// A read asked for before a guess went in answers after it: it knows only the old line, and would pass the guess off as what was typed.
+    @Test func anAnswerFromBeforeAFixIsDropped() async {
+        let (watcher, model) = await fixing(["jiwon": "join"])
+        defer { watcher.hideNow() }
+        let lessons = Mutex<[Done.Lesson]>([]), held = Mutex<[@Sendable () -> Void]>([])
+        watcher.onLessons = { new in lessons.withLock { $0 += new } }
+        model.guesses = true
+        await type("ask jiwon", watcher)
+        model.answering = { answer in held.withLock { $0.append(answer) } }
+        await type(" a", watcher)
+        model.guesses = false
+        while let answer = held.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { answer(); await watcher.settle() }
+        model.answering = { $0() }
+        #expect(text == "ask join a", "\(text)")
+        watcher.redraw()
+        await watcher.settle()
+        for before in ["ask join ", "ask ", "ask jiwon"] { await put(before, watcher) }
+        await type(" a", watcher)
+        #expect(lessons.withLock { $0 } == [.init(word: "jiwon", instead: "join", restored: true)], "\(text)")
+    }
+    @Test func aLineBreakOrAnUndoEndsAGuess() async {
+        let (watcher, model) = await fixing(["teh": "the", "jiwon": "join"])
+        defer { watcher.hideNow() }
+        let lessons = Mutex<[Done.Lesson]>([])
+        watcher.onLessons = { new in lessons.withLock { $0 += new } }
+        model.guesses = true
+        await type("ask jiwon ", watcher)
+        #expect(text == "ask join ", "\(text)")
+        await put("ask jiwon ", watcher)
+        await type("about teh ", watcher)
+        #expect(text == "ask jiwon about the ", "\(text)")
+        #expect(lessons.withLock { $0 } == [.init(word: "jiwon", instead: "join", restored: true)])
+        await put("ask jiwon about the \n", watcher)
+        await type("teh end ", watcher)
+        #expect(text == "ask jiwon about the \nthe end ", "\(text)")
     }
     @Test func keysTypedWhileItReadsGoOnTheEndOfTheFix() async {
         let (watcher, model) = await fixing(["teh": "the"])

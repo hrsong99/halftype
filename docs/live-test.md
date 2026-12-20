@@ -104,7 +104,7 @@ W8. Models: Delete on a model you have and aren't using.
 ## Fix Typos As You Type: about 2 minutes
 Turn it on under Suggestions. In T3, then in Notes or Mail (`docs/live-swap` covers web editors, with a stand-in for the model):
 F1. Type `i thikn teh meetign is tomorow so lets` at full speed.
-    **Each slip is put right a word or two behind you, no letter is lost, and the caret stays where you type. A ghost still comes when you pause, and Tab takes it.**
+    **Most slips are put right as their word ends, a few once the next word has come, and one may change twice. No letter is lost, and the caret stays where you type. A ghost still comes when you pause, and Tab takes it.**
 F2. Type an unusual name the app changes, and undo it or type it again; then use the name in a new message.
     **It stays this time, and it's listed in Your Words.**
 F3. Type `see you tomorow` and press Return at once.

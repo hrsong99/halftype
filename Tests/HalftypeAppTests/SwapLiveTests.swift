@@ -87,6 +87,7 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
 
         let tap = KeyTap(), panel = QuietPanel(), watcher = Watcher(tap: tap, panel: panel), model = CountingCompleter("")
         model.slips = ["teh": "the", "wrold": "world", "fo": "of"]
+        model.guesses = true
         model.answering = { answer in DispatchQueue.global().asyncAfter(deadline: .now() + 0.04, execute: answer) }
         watcher.completer = model
         watcher.fixes.store(true, ordering: .relaxed)

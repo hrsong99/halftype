@@ -50,9 +50,8 @@ class KeyTap: @unchecked Sendable {
         var new: String
         /// The field up to `old`.
         var before: String
-        /// The field's start that is done with once this is in, and the words it changes.
-        var settles: String
-        var changes: [Fix.Change]
+        /// What the watcher's `Done` is told once this is in.
+        var settles: Done.Start
     }
 
     struct State {

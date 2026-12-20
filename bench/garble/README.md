@@ -1,6 +1,6 @@
 # Can Halftype's models undo very sloppy typing?
 
-Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Fixed for good a word or two behind you, as the app does it, 4% of real typing is left wrong. In the app as a beta, off by default (docs/how-it-works.md). All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last three sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
+Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Put right as you type, as the app does it, 5% of real typing is left wrong, and a typical fix shows about 0.2 s after the word. In the app as a beta, off by default (docs/how-it-works.md). All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last four sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
 
 ## How it works
 
@@ -27,7 +27,7 @@ Type your own words with the reading live underneath, then correct what it got w
     bench/garble/run.sh test                          # the three models; about 5 minutes a level with all 150 sentences
     bench/garble/run.sh dev <model.gguf> -- n=10 levels=fast,sloppy show=5
 
-To see if a line reads the same every time, repeat a `.jsonl` of that line alone: seconds a run, not a minute. `RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `sure=0.9 least=1` (fix each word for good, as the app does), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
+To see if a line reads the same every time, repeat a `.jsonl` of that line alone: seconds a run, not a minute. `RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `sure=0.9` (fix as you type, through the app's own `Done` and `Fix.Line`, pauses included; `likely=2` turns early guesses off), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
 
 | Level | Between letters | Each press strays by (SD) | Slips per letter |
 |---|---|---|---|
@@ -54,7 +54,7 @@ Neither had a better engine. Their shared advice, to set the prices from real ty
 - **A second look, with the typed line in the prompt: tested, dropped.** The model copies the garble (32% wrong in the loosest round, against 10%).
 - **Fine-tune a model to rewrite the line:** one adapter per model, free to reword, loses key times, and learns from guessed slips. Not tested.
 - **A word list and edit distance, then rerank:** fails on names and on spaces in the wrong place. Not tested.
-- **How a fix reaches the screen:** at a pause, shown under the caret, Tab takes it (Astra), tried first; or by itself one word behind (Fable), which is what the app does, as a Tab after every pause was in the way.
+- **How a fix reaches the screen:** at a pause, shown under the caret, Tab takes it (Astra), tried first; or by itself one word behind (Fable), as a Tab after every pause was in the way. That took 1 to 2 s to show, so now it goes in as the word ends and may change once more.
 
 ## Trust
 

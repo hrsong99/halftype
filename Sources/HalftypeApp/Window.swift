@@ -903,7 +903,7 @@ private struct SuggestionsPage: View {
                 Choice(selection: $app.length, [(.long, "Long"), (.short, "Short")])
             }
             let fixNote = !app.modelFixes ? "Needs Gemma 4 E2B or Kanana 1.5: choose one under Models."
-                : app.fixesTyping ? "English only. Wrong? Undo or retype it, and it learns the word." : "Type fast and loose: typos are put right a word or two behind you."
+                : app.fixesTyping ? "English only. Wrong? Undo or retype it, and it learns the word." : "Type fast and loose: typos are put right as you go."
             Row(title: "Fix Typos As You Type", note: fixNote) {
                 Text("Beta").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 7).padding(.vertical, 2).background(Color.primary.opacity(0.07), in: Capsule())
                 Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden().disabled(!app.modelFixes && !app.fixesTyping)

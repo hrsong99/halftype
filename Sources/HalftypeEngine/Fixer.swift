@@ -24,6 +24,8 @@ final class Fixer {
     var window = 12, slack = 8
     /// A word is settled once `least` whole words have followed it and readings with `share` of the probability agree on it, or once `most` have.
     var share: Float = 0.9, least = 1, most = 6
+    /// What readings with this share of the probability agree on is likely right: shown, and still open to change until it's settled.
+    var enough: Float = 0.8
 
     private let ctx: OpaquePointer, store: Store, vocab: OpaquePointer, count: Int
     private let pieces: [[UInt8]], tree: [Node]
@@ -31,6 +33,8 @@ final class Fixer {
     private static let room = 512, sequences: Int32 = 128
     /// What the last read decoded, for the bench.
     private(set) var decodes = 0, decoded = 0
+    /// How many times a line was started afresh, for the bench too.
+    private(set) var starts = 0
 
     init?(model: OpaquePointer, sequences: Int32 = Fixer.sequences, batch ubatch: UInt32 = 512) {
         var params = llama_context_default_params()
@@ -136,6 +140,7 @@ final class Fixer {
         // The first is the model's start mark. The window's characters fit many times over in any language but the odd one out.
         if tokens.count > Self.room { tokens.removeSubrange(1...(tokens.count - Self.room)) }
         let line = try Line(store, after: nil, length: Int32(tokens.count))
+        starts += 1
         try decode(tokens.map { ($0, line) }, lastOnly: true)
         return line
     }
@@ -167,18 +172,13 @@ final class Fixer {
     /// The context read, which is also what a line started afresh follows: nil once the context has grown past it.
     private var root: (context: String, line: Line?)?
     private var last: Search?
-    /// What `settled` and `ending` last said: the next line may start after either.
-    private var taken: [(text: String, keys: Int)] = []
 
     /// One step, about one batch through the model, towards the line these keys were meant as: that line once it's read, or nil with more to
     /// do. Keys added since the last call, or a few taken back, go on from where it got to, and so does the rest of the line once what was
     /// settled has become the end of the context. After any other context it starts afresh.
     func advance(_ keys: [UInt8], after context: String) throws -> String? {
         do {
-            if let was = root, was.context != context, let end = taken.first(where: { Self.plain((was.context + $0.text).utf8) == Self.plain(context.utf8) }), last?.start(after: end) == true {
-                root = (context, nil)
-            }
-            taken = []
+            if let was = root, was.context != context, last?.start(after: was.context, as: context) == true { root = (context, nil) }
             guard let root, root.context == context else {
                 (last, root) = (nil, nil)
                 root = (context, try start(context))
@@ -211,17 +211,14 @@ final class Fixer {
     /// How much of the line last read is settled: the longest start, ending at a word's end, that readings holding `share` of the probability
     /// agree on, and the keys it took. `whole`: the line's own end counts as one. A word with `most` after it is settled whatever they say, or one
     /// in doubt would hold up all that follow.
-    func settled(whole: Bool = false) -> (text: String, keys: Int)? {
-        let end = last?.settled(whole: whole)
-        if let end { taken.append(end) }
-        return end
+    func settled(whole: Bool = false) -> (text: String, keys: Int)? { last?.settled(whole: whole) }
+    /// The longest start that is likely right. It ends where a space was typed: after a full stop or a hyphen it may be an address half typed.
+    func likely() -> (text: String, keys: Int)? {
+        guard let last else { return nil }
+        return last.ends(whole: last.keys.last == 32).first { $0.share >= enough && ($0.keys == last.keys.count || last.keys[$0.keys] == 32) }.map { ($0.text, $0.keys) }
     }
     /// All of the line as it's best read now, for when nothing more comes. Not `whole`: but for its last word, which may be half typed.
-    func ending(whole: Bool) -> (text: String, keys: Int)? {
-        let end = last?.ending(whole: whole)
-        if let end { taken.append(end) }
-        return end
-    }
+    func ending(whole: Bool) -> (text: String, keys: Int)? { last?.ends(whole: whole).first.map { ($0.text, $0.keys) } }
     /// By their words alone: a comma or a capital in doubt would hold up every word after it.
     private static func plain(_ text: some Sequence<UInt8>) -> [UInt8] { text.map(lower).filter { $0 == 32 || isLetter($0) || (48...57).contains($0) } }
 
@@ -337,9 +334,13 @@ final class Fixer {
             return true
         }
 
-        /// The line now starts after `end`, its settled start, which is as good as context. Only readings that say just that go on. False if none do.
-        func start(after end: (text: String, keys: Int)) -> Bool {
-            let start = Array(end.text.utf8), n = end.keys
+        /// The line's start has become the end of the context, which was `old`. Only readings that say just that go on, even from the middle of a
+        /// read. False if none do.
+        func start(after old: String, as new: String) -> Bool {
+            let old = Array(old.utf8), new = Fixer.plain(new.utf8)
+            guard let (start, n) = buckets.reversed().lazy.joined().compactMap({ r in
+                r.ends.last { Fixer.plain(old + r.text[..<$0.text]) == new }.map { (Array(r.text[..<$0.text]), $0.keys) }
+            }).first else { return false }
             func rest(_ r: Reading) -> Reading? {
                 guard r.text.starts(with: start), r.used.j >= n else { return nil }
                 let whole = r.text.count == start.count && r.used == Used(j: n)
@@ -350,7 +351,7 @@ final class Fixer {
                 return out
             }
             let left = buckets[n...].map { $0.compactMap(rest) }
-            guard left.last?.isEmpty == false else { return false }
+            guard left.dropFirst(max(0, at - n)).contains(where: { !$0.isEmpty }) else { return false }
             (keys, buckets, at, held) = (Array(keys[n...]), left, max(0, at - n), max(0, held - n))
             return true
         }
@@ -408,19 +409,18 @@ final class Fixer {
             }
             return out
         }
-        func settled(whole: Bool) -> (text: String, keys: Int)? {
-            guard let all = buckets.last, let top = all.first else { return nil }
+        /// Where the best reading's words end, the last first, with the share of the probability that agrees on it up to there.
+        func ends(whole: Bool) -> [(text: String, keys: Int, share: Float)] {
+            guard let all = buckets.last, let top = all.first else { return [] }
             let weights = all.map { exp($0.score - top.score) }, sum = weights.reduce(0, +), texts = all.map { Fixer.plain($0.text) }
-            for (after, end) in ((whole ? [(text: top.text.count, keys: keys.count, price: top.price)] : []) + top.ends.reversed()).enumerated() {
+            return ((whole ? [(text: top.text.count, keys: keys.count, price: top.price)] : []) + top.ends.reversed()).map { end in
                 let start = Fixer.plain(top.text[..<end.text])
                 let agree = zip(texts, weights).filter { $0.0.starts(with: start) && ($0.0.count == start.count || $0.0[start.count] == 32) }.map(\.1).reduce(0, +)
-                if after >= fixer.least && agree >= fixer.share * sum || after == fixer.most { return (String(decoding: top.text[..<end.text], as: UTF8.self), end.keys) }
+                return (String(decoding: top.text[..<end.text], as: UTF8.self), end.keys, agree / sum)
             }
-            return nil
         }
-        func ending(whole: Bool) -> (text: String, keys: Int)? {
-            guard let top = buckets.last?.first else { return nil }
-            return whole ? (text, keys.count) : top.ends.last.map { (String(decoding: top.text[..<$0.text], as: UTF8.self), $0.keys) }
+        func settled(whole: Bool) -> (text: String, keys: Int)? {
+            ends(whole: whole).enumerated().first { $0 >= fixer.least && $1.share >= fixer.share || $0 == fixer.most }.map { ($1.text, $1.keys) }
         }
         var text: String { String(decoding: buckets.last?.first?.text ?? [], as: UTF8.self) }
     }

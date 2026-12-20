@@ -264,6 +264,21 @@ extension Vocab {
     #expect(Fixer.Used().using(2).top == 2)
 }
 
+/// Starting a line afresh takes seconds on a long one. A fix going in cancels the read that was under way, which must not cost that.
+@Test(needsModel) func aFixGoingInMidReadDoesNotStartTheLineAfresh() throws {
+    llama_backend_init()
+    let model = try #require(llama_model_load_from_file(modelPath!, llama_model_default_params()))
+    defer { llama_model_free(model) }
+    var fixer: Fixer! = try #require(Fixer(model: model))
+    defer { fixer = nil }
+    let line = "teh meetign is at noon tomorow "
+    _ = fixer.read(Array(line.utf8), after: "\n")
+    let settled = try #require(fixer.settled(whole: true)), rest = String(line.dropFirst(settled.keys)) + "at teh office "
+    #expect(try fixer.advance(Array((line + "at t").utf8), after: "\n") == nil, "a step into the next read")
+    #expect(fixer.read(Array(rest.utf8), after: "\n" + settled.text).map { (settled.text + $0).lowercased() }?.hasPrefix("the meeting is at noon tomorrow at the office") == true)
+    #expect(fixer.starts == 1)
+}
+
 private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0 }
 
 @Test(needsModel) func fixesALineAsItGrowsAndShrinks() throws {
@@ -290,6 +305,15 @@ private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0
     #expect(fix(rest + "at teh office ", after: "\n" + start.text).map { (start.text + $0).lowercased() }?.hasPrefix("the meeting is at noon tomorrow at the office") == true)
     #expect(fix("Priya ships it ")?.hasPrefix("Priya ships it") == true, "what's right stays, capitals too")
     #expect(fix("한글") == nil, "not keys")
+    // Likely right as soon as its space is typed, but not at a full stop, which may be inside an address.
+    func likely(_ typed: String) -> Fix.Reading? {
+        let read = Read(), done = DispatchSemaphore(value: 0)
+        engine.fix(typed, after: "\n") { read.last = $0; done.signal() }
+        done.wait()
+        return read.last?.likely
+    }
+    #expect(likely("see you tomorow ")?.text.lowercased().hasPrefix("see you tomorrow") == true)
+    #expect(likely("see you tomorow.").map { $0.keys <= 7 } ?? true)
 
     // Asked again with every key, only the last is answered, and a suggestion gets through in between.
     let read = Read(), done = DispatchSemaphore(value: 0)

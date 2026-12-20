@@ -16,36 +16,118 @@ import Testing
     #expect(Fix.open(String(repeating: "word ", count: 201), kept: "")?.context == long.context, "the start holds as keys come")
 }
 
+/// A field that held nothing, then `before`, whose line reads as `reading`, all of it or its first `keys`.
+private func make(_ before: String, _ reading: String, keys: Int? = nil, settled: Fix.Reading? = nil, mine: Set<String> = []) -> Fix? {
+    Done("").line(before)?.ready(.init(settled: settled, likely: .init(text: reading, keys: keys ?? before.count), ending: nil), mine: mine)
+}
+
 @Test func swapsOnlyWordsThatChange() throws {
-    func make(_ typed: String, _ reading: String, keys: Int? = nil, before: String? = nil, mine: Set<String> = []) -> Fix? {
-        Fix.make(before: before ?? typed, typed: typed, reading: .init(text: reading, keys: keys ?? typed.count), mine: mine)
-    }
     #expect(make("see you there ", "See you there.") == nil, "case and punctuation are the writer's")
     #expect(make("hello", "") == nil)
 
     let fix = try #require(make("i shuold go home now ", "I should go home now"))
-    #expect(fix.old == "uold go home now " && fix.new == "ould go home now " && fix.rest == 0, "from the first letter that differs, the last space and the small i kept")
-    #expect(fix.changes == [.init(typed: "shuold", fixed: "should")])
+    #expect(fix.old == "uold go home now " && fix.new == "ould go home now ", "from the first letter that differs, the last space and the small i kept")
 
     let going = try #require(make("so teh wrold is ro", "so the world", keys: 12))
-    #expect(going.old == "eh wrold is ro" && going.new == "he world is ro" && going.rest == 6, "what isn't read yet goes back as it was typed")
+    #expect(going.old == "eh wrold is ro" && going.new == "he world is ro" && going.settles.text == "so the world", "what isn't read yet goes back as it was typed")
     #expect(make("theweather is ", "the weather is")?.new == " weather is ")
 
-    #expect(make("ask jiwon abuot it ", "ask join about it", mine: ["jiwon"]) == nil, "a word they've put back is never changed again")
-    #expect(make("ask jiwon abuot it ", "ask jiwon about it", mine: ["jiwon"]) != nil)
+    #expect(make("ask jiwon abuot it ", "ask join about it", mine: ["jiwon"])?.settles.text == "ask jiwon about it", "a word they've put back is never changed again")
+    #expect(make("ask jiwon ", "ask join", mine: ["jiwon"]) == nil)
 
-    let curled = try #require(make("it's teh end ", "it's the end", before: "it’s teh end "))
-    #expect(curled.old == "eh end " && curled.new == "he end ")
+    let curled = try #require(make("it’s teh end ", "it's the end"))
+    #expect(curled.old == "eh end " && curled.new == "he end " && curled.settles.text == "it’s the end")
+    #expect(make("it’s the end ", "it's the end") == nil)
     // An empty side would leave a selection with nothing typed over it.
     let shorter = try #require(make("go home now qq ", "go home now"))
     #expect(!shorter.old.isEmpty && !shorter.new.isEmpty && "go home now qq ".dropLast(shorter.old.count) + shorter.new == "go home now ")
 }
 
+/// A guess goes in at once, and the keys it was made from are read again with what follows.
+@Suite struct LooseTests {
+    /// Types on from `field`, has it read as these, and puts in what's ready.
+    func go(_ field: inout String, _ done: inout Done, typing more: String, settled: Fix.Reading? = nil, likely: Fix.Reading?, ending: Fix.Reading? = nil) throws {
+        field += more
+        #expect(done.follow(before: field, after: "").isEmpty && !done.isOpen)
+        let line = try #require(done.line(field))
+        guard let fix = line.ready(.init(settled: settled, likely: likely, ending: ending)) else { return }
+        field = field.dropLast(fix.old.count) + fix.new
+        done.settle(fix.settles)
+    }
+
+    @Test func aGuessChangesAgainUntilItSettles() throws {
+        var field = "", done = Done("")
+        try go(&field, &done, typing: "it’s teh wether ", likely: .init(text: "it's the wether", keys: 16))
+        #expect(field == "it’s the wether " && done.line(field)?.typed == "it's teh wether ", "read as it was typed")
+        try go(&field, &done, typing: "is ni", likely: .init(text: "it's the weather is", keys: 18))
+        #expect(field == "it’s the weather is ni")
+        // Less sure than before: what stands there stays.
+        try go(&field, &done, typing: "c", likely: .init(text: "it's the", keys: 8))
+        #expect(field == "it’s the weather is nic")
+        // The start settles as it stands, and nothing is typed. The rest can still change, and go back to as typed.
+        try go(&field, &done, typing: "e", settled: .init(text: "it's the", keys: 8), likely: .init(text: "it's the weather is", keys: 18))
+        #expect(field == "it’s the weather is nice")
+        let line = try #require(done.line(field))
+        #expect(line.context == "it’s the" && line.typed == " wether is nice")
+        try go(&field, &done, typing: " ", likely: .init(text: " wether is nice", keys: 16))
+        #expect(field == "it’s the wether is nice ")
+    }
+
+    @Test func onlyWhatIsLikelyGoesInAfterAGuess() throws {
+        var field = "", done = Done("")
+        try go(&field, &done, typing: "teh ", likely: .init(text: "the", keys: 4))
+        try go(&field, &done, typing: "jiwon ", settled: .init(text: "the", keys: 3), likely: .init(text: "the", keys: 3), ending: .init(text: "the join", keys: 10))
+        #expect(field == "the jiwon ")
+        #expect(done.line(field)?.context == "the")
+        // A comma in place of the space isn't going back.
+        #expect(done.follow(before: "the jiwon", after: "").isEmpty && !done.isOpen)
+    }
+
+    @Test func aNumberAfterAFixLeavesItIn() throws {
+        for (typed, read) in [("2pn ", "and 2pm"), ("2pn ", "and 2 pm")] {
+            var field = "", done = Done("")
+            try go(&field, &done, typing: "adn ", likely: .init(text: "and", keys: 4))
+            try go(&field, &done, typing: typed, settled: .init(text: "and", keys: 3), likely: .init(text: read, keys: 8))
+            #expect(field == "and 2pn " && done.line(field)?.context == "and")
+        }
+    }
+
+    @Test func aFixReadBeforeItIsToldOfIsNotGoingBack() throws {
+        var field = "", done = Done("")
+        try go(&field, &done, typing: "so wether", likely: nil)
+        try go(&field, &done, typing: " ", likely: .init(text: "so whether", keys: 10))
+        let fix = try #require(done.line(field)?.ready(.init(settled: nil, likely: .init(text: "so weather", keys: 10), ending: nil)))
+        _ = done.follow(before: "so weather", after: "")
+        done.settle(fix.settles)
+        #expect(!done.isOpen && done.line("so weather is")?.typed == "so wether is")
+    }
+
+    @Test func whatALineBreakOrAMentionEndsStaysAsItStands() throws {
+        for more in ["\nand teh rest", " @jo teh rest"] {
+            var field = "", done = Done("")
+            try go(&field, &done, typing: "so teh wrold ", likely: .init(text: "so the world", keys: 13))
+            field += more
+            let line = try #require(done.line(field))
+            #expect(line.context.hasPrefix("so the world ") && line.typed.hasSuffix("teh rest") && !line.typed.contains("so"))
+        }
+    }
+
+    @Test func goingBackIntoAGuessTeachesAndEndsIt() throws {
+        var field = "", done = Done("")
+        try go(&field, &done, typing: "ask jiwon abuot ", likely: .init(text: "ask join about", keys: 16))
+        #expect(field == "ask join about ")
+        #expect(done.follow(before: "ask jiwon about ", after: "") == [.init(word: "jiwon", instead: "join", restored: true)])
+        #expect(done.line("ask jiwon about it ")?.context == "ask jiwon about", "theirs now, and not read again")
+    }
+}
+
 @Test func numbersAddressesAndMentionsAreLeftAlone() throws {
-    func make(_ typed: String, _ reading: String) -> String? { Fix.make(before: typed, typed: typed, reading: .init(text: reading, keys: typed.count)).map { typed.dropLast($0.old.count) + $0.new } }
+    func make(_ typed: String, _ reading: String) -> String? { HalftypeCoreTests.make(typed, reading).map { typed.dropLast($0.old.count) + $0.new } }
     #expect(make("it costs 4500 now ", "it costs 450 now") == nil)
     #expect(make("see example.con today ", "see example.com today") == nil)
     #expect(make("teh room is 4500 now ", "the room is 450 now") == "the room is 4500 now ", "and the slips around them are still fixed")
+    #expect(make("adn 2pn ", "and 2pm") == "and 2pn ")
+    for (typed, read) in [("meet at 5p mtoday ", "meet at 5pm today"), ("at5 pm ", "at 5pm"), ("the2 nd ", "the 2nd")] { #expect(make(typed, read) == nil, "no letter goes missing or comes twice") }
     #expect(Fix.open("hi @jo", kept: "") == nil && Fix.open("teh a/b cat", kept: "")?.typed == " cat" && Fix.open("note: teh cat", kept: "")?.typed == "note: teh cat")
     for code in ["@jo", "/head", ":smi", "#tag", "https://x.com/a", "**bold**", "a_b", "`ls`", "12:30"] { #expect(Fix.isCode(code), "\(code)") }
     for word in ["note:", "it's", "(so", "end.", "\"yes,\"", "well-read", ":)"] { #expect(!Fix.isCode(word), "\(word)") }
@@ -76,7 +158,7 @@ import Testing
     func fixed() -> Done {
         var done = Done("")
         #expect(done.follow(before: "ask jiwon about", after: "").isEmpty)
-        done.settle("ask join about", [.init(typed: "jiwon", fixed: "join")])
+        done.settle(.init(text: "ask join about", changes: [.init(typed: "jiwon", fixed: "join")]))
         #expect(done.follow(before: "ask join about it", after: "").isEmpty)
         return done
     }

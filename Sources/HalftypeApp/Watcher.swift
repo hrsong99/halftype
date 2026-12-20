@@ -77,8 +77,8 @@ final class Watcher: @unchecked Sendable {
     private var seen: (text: String, caret: Int, keys: Int, strayed: Int) = ("", 0, 0, 0)
     /// A read is out: the next waits for it, or fast typing would end each one before it has an answer. Its number, so one let go is ignored.
     private var fixing = false, fixRequest = 0
-    /// Fixes found and not yet in, and the field they were found in: one that has settled, and the rest for a pause or a Return.
-    private var settledFix: (field: String, fix: Fix)?, endingFix: (field: String, fix: Fix)?
+    /// Fixes found and not yet in, and the field they were found in: one ready to go in, and the rest for a pause or a Return.
+    private var readyFix: (field: String, fix: Fix)?, endingFix: (field: String, fix: Fix)?
     /// Fixes this field wouldn't have. Two and it's left alone: each holds the keys while it fails.
     private var refusals = 0
     private var unloadWork: DispatchWorkItem?
@@ -144,8 +144,8 @@ final class Watcher: @unchecked Sendable {
         tap.onFixed = { [weak self] swap, done in
             self?.queue.async {
                 guard let self else { return }
-                if done { self.done?.settle(swap.settles, swap.changes) } else { self.refusals += 1 }
-                (self.settledFix, self.endingFix) = (nil, nil)
+                if done { self.done?.settle(swap.settles) } else { self.refusals += 1 }
+                self.dropFix()  // A read still out was asked about the line before this.
             }
         }
         // A key that changes nothing brings no update, and only time can tell, so a ghost Tab no longer accepts stays one frame: no hand
@@ -435,7 +435,7 @@ final class Watcher: @unchecked Sendable {
     }
 
     private func dropFix() {
-        (settledFix, endingFix) = (nil, nil)
+        (readyFix, endingFix) = (nil, nil)
         tap.state.withLock { $0.swap = nil }
         guard fixing else { return }
         fixing = false
@@ -446,42 +446,42 @@ final class Watcher: @unchecked Sendable {
     /// Asks what the line so far was meant as, unless a read is out already, and puts in what's ready. Each read of the field comes here.
     private func fixAlong(_ before: String) {
         putIn()
-        guard !fixing, englishKeys.load(ordering: .relaxed), refusals < 2, let completer, let focused, let done, !done.isOpen,
-              let (start, typed) = Fix.open(before, kept: done.text) else { return }
+        guard !fixing, englishKeys.load(ordering: .relaxed), refusals < 2, let completer, let focused, let line = done?.line(before) else { return }
         if context == nil { context = Reader.context(of: focused) }
         fixRequest += 1
         fixing = true
         let id = fixRequest, words = mine.suffix(60).joined(separator: ", ")
-        completer.fix(typed, after: (words.isEmpty ? "" : words + "\n\n") + (context ?? "").suffix(600) + "\n" + Fix.tail(start)) { [weak self] answer in
-            self?.queue.async { self?.read(answer, of: typed, in: before, id) }
+        completer.fix(line.typed, after: (words.isEmpty ? "" : words + "\n\n") + (context ?? "").suffix(600) + "\n" + Fix.tail(line.context)) { [weak self] answer in
+            self?.queue.async { self?.read(answer, of: line, id) }
         }
     }
 
-    private func read(_ answer: Fix.Answer?, of typed: String, in before: String, _ id: Int) {
+    private func read(_ answer: Fix.Answer?, of line: Fix.Line, _ id: Int) {
         guard id == fixRequest, fixing else { return }
         fixing = false
         guard let answer else { return }
         let mine = Set(mine.map(Fix.bare))
-        func fix(_ reading: Fix.Reading?) -> (field: String, fix: Fix)? { reading.flatMap { Fix.make(before: before, typed: typed, reading: $0, mine: mine) }.map { (before, $0) } }
-        (settledFix, endingFix) = (fix(answer.settled), fix(answer.ending))
-        // Settled as it was typed: read as context from here on.
-        if settledFix == nil, let settled = answer.settled { done?.settle(String(before.dropLast(typed.count - settled.keys))) }
-        guard let now = last.map({ self.settled($0.field) }), now.before != before, !hasTextAfterCaret(now) else { return putIn() }
+        (readyFix, endingFix) = (line.ready(answer, mine: mine).map { (line.field, $0) }, line.ending(answer, mine: mine).map { (line.field, $0) })
+        // Settled as it stands: read as context from here on.
+        if let fix = readyFix?.fix, fix.old.isEmpty {
+            done?.settle(fix.settles)
+            readyFix = nil
+        }
+        guard let now = last.map({ self.settled($0.field) }), now.before != line.field, !hasTextAfterCaret(now) else { return putIn() }
         fixAlong(now.before)
     }
 
-    /// Arms the fix that's ready over the keys typed since it was found, and has it go in: at once if it has settled, or else at a pause, which
+    /// Arms the fix that's ready over the keys typed since it was found, and has it go in: at once if it's likely right, or else at a pause, which
     /// is also when one goes in that had to wait for a key still landing. `quiet`: this is the pause.
     private func putIn(quiet: Bool = false) {
-        guard let found = settledFix ?? endingFix, let last, !last.marked, let focused, let done, !done.isOpen, englishKeys.load(ordering: .relaxed) else { return }
+        guard let found = readyFix ?? endingFix, let last, !last.marked, let focused, let done, !done.isOpen, englishKeys.load(ordering: .relaxed) else { return }
         let now = settled(last.field), since = now.before.dropFirst(found.field.count), fix = found.fix
-        guard now.before.hasPrefix(found.field), !since.contains(where: \.isNewline), !since.split(separator: " ").contains(where: { Fix.isCode(String($0)) }), !hasTextAfterCaret(now) else { return (settledFix, endingFix) = (nil, nil) }
+        guard now.before.hasPrefix(found.field), !since.contains(where: \.isNewline), !since.split(separator: " ").contains(where: { Fix.isCode(String($0)) }), !hasTextAfterCaret(now) else { return (readyFix, endingFix) = (nil, nil) }
         let before = String(found.field.dropLast(fix.old.count))
-        let swap = KeyTap.Swap(pid: pid, field: focused, at: before.utf16.count - last.skipped, old: fix.old + since, new: fix.new + since, before: before,
-                               settles: before + fix.new.dropLast(fix.rest), changes: fix.changes)
+        let swap = KeyTap.Swap(pid: pid, field: focused, at: before.utf16.count - last.skipped, old: fix.old + since, new: fix.new + since, before: before, settles: fix.settles)
         let generation = lastGeneration
         guard tap.canTake, tap.generation == generation else { return }  // A key not read yet, whose own read brings this back.
-        if tap.arm(swap, generation: generation, quiet: quiet), quiet || settledFix != nil { return tap.nudge() }
+        if tap.arm(swap, generation: generation, quiet: quiet), quiet || readyFix != nil { return tap.nudge() }
         queue.asyncAfter(deadline: .now() + pause) { [weak self] in if let self, tap.generation == generation { putIn(quiet: true) } }
     }
 

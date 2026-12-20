@@ -7,22 +7,22 @@ public struct Fix: Equatable, Sendable {
         public var text: String, keys: Int
         public init(text: String, keys: Int) { (self.text, self.keys) = (text, keys) }
     }
-    /// What `Fixer` makes of a line so far: the start that has settled, and all of it but a half-typed last word, for when you stop.
+    /// What `Fixer` makes of a line so far: the start that has settled, the longest that is likely right, and all of it but a half-typed last
+    /// word, for when you stop.
     public struct Answer: Equatable, Sendable {
-        public var settled: Reading?, ending: Reading?
-        public init(settled: Reading?, ending: Reading?) { (self.settled, self.ending) = (settled, ending) }
+        public var settled: Reading?, likely: Reading?, ending: Reading?
+        public init(settled: Reading?, likely: Reading?, ending: Reading?) { (self.settled, self.likely, self.ending) = (settled, likely, ending) }
     }
     /// Words next to each other that changed together, as typed and as put right.
     public struct Change: Equatable, Sendable {
         public var typed: String, fixed: String
         public init(typed: String, fixed: String) { (self.typed, self.fixed) = (typed, fixed) }
     }
-    /// The field's last characters, as they stand there, and what takes their place. Neither is empty.
+    /// The field's last characters, as they stand there, and what takes their place. Both are empty when the field says it already.
     public var old: String
     public var new: String
-    public var changes: [Change]
-    /// How much of the end of `new` wasn't read yet, and stays as typed.
-    public var rest: Int
+    /// What `Done` is told once it's in.
+    public var settles: Done.Start
 
     /// Characters read at most, dropped from the front in steps, as each new start reads the line afresh.
     static let most = 600, step = 300
@@ -67,23 +67,76 @@ public struct Fix: Equatable, Sendable {
         }
     }
 
-    /// The swap that makes the start of `typed`, the end of `before`, say what it was read as. Nil when only case or punctuation differs, which is
-    /// the writer's style. Words that don't change keep their spelling, and so do `mine`, the words they've put back before, and any with a number in it.
-    public static func make(before: String, typed: String, reading: Reading, mine: Set<String> = []) -> Fix? {
-        let part = typed.prefix(reading.keys), rest = typed.count - part.count
-        let runs = align(part.split(separator: " ").map(String.init), reading.text.split(separator: " ").map(String.init)).map { run in
-            run.changed && run.was.contains { mine.contains(bare($0)) || isExact($0) } ? (was: run.was, now: run.was, changed: false) : run
+    /// The caret's line as it was typed, whatever has been put right in it since: what `Fixer` reads, and how its answer goes into the field.
+    public struct Line: Equatable, Sendable {
+        /// The field when this was asked, what comes before the part to read, and that part as typed.
+        public var field: String, context: String, typed: String
+        /// The field's start that has been read before, how many of `typed` it took, and what was changed in those. `changes`: in what's before them.
+        fileprivate var text: String, covered: Int, loose: [Change], changes: [Change]
+
+        /// What's ready to go in, if anything: what is likely right. Not if that's less than is in already, which would go back to as typed; then
+        /// what has settled only stops changing.
+        public func ready(_ answer: Answer, mine: Set<String> = []) -> Fix? {
+            let sure = [answer.settled, answer.likely].compactMap { $0 }.max { $0.keys < $1.keys }
+            return sure.flatMap { fix($0, settled: answer.settled, mine: mine) } ?? answer.settled.flatMap { settled in
+                fix(settled, settled: settled, mine: mine) ?? start(settled, mine).map { Fix(old: "", new: "", settles: $0) }
+            }
+        }
+        /// All of it as best read, for a pause or a Return.
+        public func ending(_ answer: Answer, mine: Set<String> = []) -> Fix? { answer.ending.flatMap { fix($0, settled: answer.settled, mine: mine) } }
+
+        /// Makes the field say what its line was read as, with the keys after the reading as typed. Nil when it does already.
+        private func fix(_ reading: Reading, settled: Reading?, mine: Set<String>) -> Fix? {
+            // A space after the last word is still to be read: a comma may take its place.
+            let keys = reading.keys - typed.prefix(reading.keys).reversed().prefix { $0 == " " }.count
+            guard keys >= covered else { return nil }
+            let all = Fix.right(typed, Reading(text: reading.text, keys: keys), mine: mine)
+            // Compared as keys, as the host may have curled a quote, which stays as it is.
+            let was = Fix.keys(field), now = Fix.keys(context) + all.text + typed.dropFirst(keys)
+            var same = zip(was, now).prefix { $0 == $1 }.count
+            if same == was.count, same == now.count { return nil }
+            if same == was.count || same == now.count { same = max(0, min(was.count, now.count) - 1) }
+            guard same < was.count, same < now.count else { return nil }
+            let new = String(now[same...]), after = field.prefix(same) + new, text = String(after.prefix(context.count + all.text.count))
+            let line = Line(field: String(after), context: context, typed: typed, text: text, covered: keys, loose: all.changes, changes: changes)
+            // A number beside a slip can keep both as typed, after the slip alone was put right.
+            guard let start = settled == nil ? line.start : line.start(settled!, mine) else { return nil }
+            return Fix(old: String(field.dropFirst(same)), new: new, settles: start)
+        }
+
+        /// The field as it stands, all that was read of it still open to change.
+        private var start: Done.Start {
+            Done.Start(text: text, changes: changes, loose: .init(shown: text.count - context.count, typed: String(typed.prefix(covered)), changes: loose))
+        }
+        /// The same, but done with what has settled. Nil if the field doesn't say that.
+        private func start(_ settled: Reading, _ mine: Set<String>) -> Done.Start? {
+            let part = Fix.right(typed, settled, mine: mine), shown = Fix.keys(field).dropFirst(context.count), kept = context.count + part.text.count
+            guard shown.starts(with: part.text), shown.dropFirst(part.text.count).first.map({ $0 == " " }) ?? true else { return nil }
+            guard text.count > kept, covered > settled.keys else { return Done.Start(text: String(field.prefix(kept)), changes: changes + part.changes) }
+            return Done.Start(text: text, changes: changes + part.changes, loose: .init(shown: text.count - kept, typed: String(typed.prefix(covered).dropFirst(settled.keys)), changes: Array(loose.dropFirst(part.changes.count))))
+        }
+    }
+
+    /// The start of `typed` that was read, put right. Only case or punctuation differing is the writer's style. Words that don't change keep their
+    /// spelling, and so do `mine`, the words they've put back before, and any with a number in it: alone if it's clear which word each became.
+    static func right(_ typed: String, _ reading: Reading, mine: Set<String> = []) -> (text: String, changes: [Change]) {
+        let part = String(typed.prefix(reading.keys))
+        func stays(_ word: String) -> Bool { mine.contains(bare(word)) || isExact(word) }
+        let runs = align(part.split(separator: " ").map(String.init), reading.text.split(separator: " ").map(String.init)).flatMap { run in
+            guard run.changed, run.was.contains(where: stays) else { return [run] }
+            // Word for word only if no letter may have crossed a space put in the wrong place ("5p mtoday"), or it would be lost or come twice.
+            let clear = run.was.count == run.now.count && zip(run.was, run.now).allSatisfy { mine.contains(bare($0)) || !isExact($0) || bare($0).count == bare($1).count }
+            guard clear else { return [(was: run.was, now: run.was, changed: false)] }
+            return zip(run.was, run.now).map { stays($0) ? ([$0], [$0], false) : ([$0], [$1], true) }
         }
         let changes = runs.filter(\.changed).map { Change(typed: $0.was.joined(separator: " "), fixed: $0.now.joined(separator: " ")) }
-        guard !changes.isEmpty, reading.text.contains(where: \.isLetter) else { return nil }
+        guard !changes.isEmpty, reading.text.contains(where: \.isLetter) else { return (part, []) }
         // The spaces at either end are the writer's.
         let lead = String(part.prefix { $0 == " " }), tail = part.hasSuffix(" ") ? " " : ""
-        let typedKeys = Array(part), meant = Array(lead + runs.flatMap { $0.changed ? $0.now : $0.was }.joined(separator: " ") + tail)
-        var same = zip(typedKeys, meant).prefix { $0 == $1 }.count
-        if same == meant.count || same == typedKeys.count { same = max(0, min(meant.count, typedKeys.count) - 1) }
-        guard same < typedKeys.count, same < meant.count else { return nil }
-        return Fix(old: String(before.suffix(typedKeys.count - same + rest)), new: String(meant[same...]) + before.suffix(rest), changes: changes, rest: rest)
+        return (lead + runs.flatMap { $0.changed ? $0.now : $0.was }.joined(separator: " ") + tail, changes)
     }
+
+    private static func keys(_ text: String) -> [Character] { text.map { key($0) ?? $0 } }
 
     /// Whether a field that reads `before` shows all that was typed. A key can be past us and not yet in the field, and a fix made without it would
     /// lose it or put it in the wrong place. `typed`: the last characters typed with nothing else done since. False when it can't be told: too few
@@ -129,15 +182,22 @@ private extension CollectionDifference.Change {
     var at: Int { switch self { case .insert(let at, _, _), .remove(let at, _, _): at } }
 }
 
-/// The start of a field that fixing is done with: what was there before, what has settled, and what the writer went back to, which is theirs.
-/// Going back into it also says which words came out wrong: that's how their own words are learnt.
+/// The start of a field that has been read: what was there before, what has settled, what is put right but may change again as more is typed, and
+/// what the writer went back to, which is theirs. Going back into it also says which words came out wrong: that's how their own words are learnt.
 public struct Done: Equatable, Sendable {
+    public struct Start: Equatable, Sendable {
+        /// The last `shown` characters of `text`, how they were typed, and what was changed in them: to be read again with what follows.
+        struct Loose: Equatable, Sendable { var shown: Int, typed: String, changes: [Fix.Change] }
+        public var text: String
+        var changes: [Fix.Change] = [], loose: Loose?
+    }
     /// A word the writer put in by hand where another stood. `restored`: it's what they had typed, before a fix changed it.
     public struct Lesson: Equatable, Sendable {
         public var word: String, instead: String, restored: Bool
         public init(word: String, instead: String, restored: Bool) { (self.word, self.instead, self.restored) = (word, instead, restored) }
     }
     public private(set) var text: String
+    private var loose: Start.Loose?
     /// What `text` was when the writer went back into it, until they are past it again. Nothing is fixed meanwhile.
     private var was: String?
     private var latest: String
@@ -146,17 +206,33 @@ public struct Done: Equatable, Sendable {
 
     public init(_ text: String) { (self.text, latest) = (text, text) }
 
-    public mutating func settle(_ text: String, _ changes: [Fix.Change] = []) {
-        guard was == nil else { return }
-        self.text = text
-        self.changes += changes
+    /// A fix is in. The field may have been read with it before this was told, which isn't the writer going back.
+    public mutating func settle(_ start: Start) {
+        guard was == nil || latest.hasPrefix(start.text) else { return }
+        (text, loose, was) = (start.text, start.loose, nil)
+        changes += start.changes
+    }
+    /// All of `text` is left as it stands.
+    public mutating func settle(_ text: String) { if was == nil { settle(Start(text: text, changes: loose?.changes ?? [])) } }
+
+    /// The line to read in a field that reads `before`, as typed. Nil when there's nothing to fix.
+    public func line(_ before: String) -> Fix.Line? {
+        guard was == nil, before.hasPrefix(text) else { return nil }
+        if let loose {
+            let kept = String(text.dropLast(loose.shown))
+            // Once a line break, a mention or the like has followed, what's before it is left as it stands.
+            if let (context, typed) = Fix.open(kept + loose.typed + before.dropFirst(text.count), kept: kept), context.count <= kept.count {
+                return Fix.Line(field: before, context: context, typed: typed, text: text, covered: kept.count + loose.typed.count - context.count, loose: loose.changes, changes: [])
+            }
+        }
+        return Fix.open(before, kept: text).map { Fix.Line(field: before, context: $0, typed: $1, text: text, covered: max(0, text.count - $0.count), loose: [], changes: loose?.changes ?? []) }
     }
 
     /// Each read of the field.
     public mutating func follow(before: String, after: String, pasted: Bool = false) -> [Lesson] {
         latest = before + after
         if pasted {
-            (was, text) = (nil, before)
+            (was, text, loose) = (nil, before, nil)
             return []
         }
         guard was != nil || !before.hasPrefix(text) else { return [] }
@@ -168,7 +244,7 @@ public struct Done: Equatable, Sendable {
         let (a, b) = (Self.words(old), Self.words(before))
         guard b.count > zip(a, b).prefix(while: { Fix.bare($0) == Fix.bare($1) }).count else { return [] }
         let lessons = learn(old, before)
-        (was, text, changes) = (nil, before, [])
+        (was, text, loose, changes) = (nil, before, nil, [])
         return lessons
     }
 
@@ -186,7 +262,7 @@ public struct Done: Equatable, Sendable {
             run.now.enumerated().compactMap { i, now -> Lesson? in
                 let word = now.trimmingCharacters(in: .punctuationCharacters), bare = Fix.bare(word), stood = Fix.bare(run.was[min(i, run.was.count - 1)])
                 guard bare.count > 1, word.contains(where: \.isLetter), word.allSatisfy(\.isASCII) else { return nil }
-                let typed = changes.filter { Self.words($0.fixed).contains { Fix.bare($0) == stood } }.flatMap { Self.words($0.typed).map(Fix.bare) }
+                let typed = (changes + (loose?.changes ?? [])).filter { Self.words($0.fixed).contains { Fix.bare($0) == stood } }.flatMap { Self.words($0.typed).map(Fix.bare) }
                 let restored = typed.contains(bare)
                 return restored || ([stood] + typed).contains { Self.near($0, bare) } ? Lesson(word: word, instead: stood, restored: restored) : nil
             }
