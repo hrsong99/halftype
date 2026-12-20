@@ -248,8 +248,9 @@ class KeyTap: @unchecked Sendable {
     private func swapIn(_ post: (CGEvent) -> Void) {
         guard let swap = state.withLock({ s in defer { s.swap = nil }; return s.swap }) else { return }
         let selected = select(swap)
-        guard selected == .yes else { return selected == .no ? onFixed?(swap, false) ?? () : () }
         state.withLock { s in
+            s.swap = nil  // The same one, if the watcher armed it again meanwhile: it would find its text gone.
+            guard selected == .yes else { return }
             // A ghost drawn after the old text can't be taken after the new. A Tab meanwhile mustn't reach the app.
             s.generation += 1
             s.armed = nil
@@ -259,6 +260,8 @@ class KeyTap: @unchecked Sendable {
             s.recent = swap.before.suffix(Fix.recent) + swap.new
             s.typed += swap.new.count  // The writer's words, or a fix would pass for a paste.
         }
+        if selected == .no { onFixed?(swap, false) }
+        guard selected == .yes else { return }
         onFixed?(swap, true)
         Inserter.insert(swap.new, post: post)
     }

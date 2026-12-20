@@ -400,24 +400,24 @@ final class Watcher: @unchecked Sendable {
 
     /// What was there at focus or came by paste is left alone, and so is what the writer went back to, which may say what their words are.
     private func follow(_ field: Field, in focused: AXUIElement) {
-        let (typed, strayed) = tap.state.withLock { ($0.typed, $0.strayed) }
-        defer { seen = (field.before, typed, strayed) }
         guard fixes.load(ordering: .relaxed), pid != getpid() else { return leaveField() }
-        guard done != nil else {
-            if writes(focused) { done = Done(field.before) }
+        let (typed, strayed) = tap.state.withLock { ($0.typed, $0.strayed) }, text = field.before + field.after
+        if done == nil || field.before.isEmpty {  // Just focused, or emptied, as when a message is sent.
+            leaveField()
+            if writes(focused) { (done, seen) = (Done(field.before), (text, typed, strayed)) }
             return
         }
-        if field.before.isEmpty {  // Emptied, as when a message is sent.
-            leaveField()
-            return done = Done("")
-        }
-        let pasted = Visit.pasted(Visit.added(from: seen.text, to: field.before)?.text ?? "", keys: typed - seen.keys)
+        // Added to all of the text: a caret that went back and returned adds nothing.
+        let added = Visit.added(from: seen.text, to: text)?.text ?? "", pasted = Visit.pasted(added, keys: typed - seen.keys)
         teach(done!.follow(before: field.before, after: field.after, pasted: pasted))
         // Fixes are typed back as plain text, so nothing from before a paste or anything that may have formatted it is (`strayed`).
-        if pasted || strayed != seen.strayed {
+        let stop = pasted || strayed != seen.strayed
+        if stop {
             done!.settle(field.before)
             dropFix()
         }
+        // Keys pass us before their letters show, so those not in the text yet still count at the next read.
+        seen = (text, stop ? typed : max(typed - Fix.recent, min(typed, seen.keys + added.count)), strayed)
     }
 
     private func teach(_ lessons: [Done.Lesson]) {

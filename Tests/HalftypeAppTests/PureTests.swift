@@ -1183,6 +1183,44 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         }
         #expect(text == "so the world ")
     }
+    /// Both seen live: the watcher armed a fix again while it was going in, and keys let go together were counted before their letters showed.
+    @Test func aFixGoesInOnceAndABurstIsNoPaste() async {
+        let (watcher, _) = await fixing(["teh": "the"])
+        defer { watcher.hideNow() }
+        let tap = tap, select = tap.select, asked = Atomic<Int>(0)
+        tap.select = { swap in
+            asked.add(1, ordering: .relaxed)
+            #expect(tap.arm(swap, generation: tap.generation, quiet: true))
+            return select(swap)
+        }
+        await type("teh cat ", watcher)
+        #expect(text == "the cat " && tap.state.withLock { $0.swap == nil } && asked.load(ordering: .relaxed) == 1)
+        tap.select = select
+        let keys = "is on teh mat ".map { c in
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!, units = Array(String(c).utf16)
+            key.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            return key
+        }
+        for key in keys { _ = tap.handle(.keyDown, key, post: insert) }
+        watcher.redraw()  // All past the tap, none in the field.
+        await watcher.settle()
+        for key in keys { insert(key) }
+        watcher.scheduleUpdate()
+        await watcher.settle()
+        #expect(text == "the cat is on the mat ", "\(text)")
+
+        // Focused with text in it, and the first word typed before the next read.
+        watcher.fixes.store(false, ordering: .relaxed)
+        await put("Notes so far. ", watcher)
+        watcher.fixes.store(true, ordering: .relaxed)
+        watcher.redraw()
+        await watcher.settle()
+        for key in keys.dropFirst(6).prefix(3) { _ = tap.handle(.keyDown, key, post: insert); insert(key) }
+        watcher.scheduleUpdate()
+        await watcher.settle()
+        await type(" cat sat ", watcher)
+        #expect(text == "Notes so far. the cat sat ", "\(text)")
+    }
     @Test func nothingFromBeforeAPasteOrAShortcutIsTypedBack() async {
         let (watcher, _) = await fixing(["teh": "the", "wrold": "world"], pause: 0.02)
         defer { watcher.hideNow() }

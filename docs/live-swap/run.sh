@@ -10,7 +10,7 @@ finish() { [ -z "$pid" ] || kill "$pid" 2>/dev/null || true; [ -z "$was" ] || op
 trap finish EXIT INT TERM
 open -n -a "ego lite" --args --user-data-dir="$dir" --no-first-run --app="file://$PWD/docs/live-swap/page.html"
 for _ in $(seq 50); do
-    pid="$(ps -axo pid=,command= | awk -v d="$dir" 'index($0, "MacOS/ego lite") && index($0, d) && !/Helper/ && !/awk/ {print $1; exit}')"
+    pid="$(ps -axo pid=,command= | awk -v d="$dir" 'index($0, "MacOS/ego lite") && index($0, d) && !/Helper/ && !/awk/ && !n++ {print $1}')"
     [ -n "$pid" ] && break; sleep 0.1
 done
 [ -n "$pid" ] || { echo "the browser didn't start"; exit 1; }
