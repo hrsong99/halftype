@@ -14,4 +14,4 @@ for _ in $(seq 50); do
     [ -n "$pid" ] && break; sleep 0.1
 done
 [ -n "$pid" ] || { echo "the browser didn't start"; exit 1; }
-HALFTYPE_SWAP_PID="$pid" perl -e 'alarm 60; exec @ARGV' swift test --skip-build --disable-keychain --filter SwapLive
+HALFTYPE_SWAP_PID="$pid" perl -e 'alarm($ENV{HALFTYPE_SWAP_SECONDS} || 60); exec @ARGV' swift test --skip-build --disable-keychain --filter SwapLive

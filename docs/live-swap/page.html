@@ -21,13 +21,14 @@ const cases = {
 const read = {}
 for (const [id, html] of Object.entries(cases)) {
   const at = document.createElement("div"); document.getElementById("all").append(at)
-  const editor = new Editor({ element: at, extensions: [StarterKit, Chip], editorProps: { attributes: { class: "f", "aria-label": id, role: "textbox", "aria-multiline": "true" } }, parseOptions: { preserveWhitespace: "full" }, content: html,
-    onFocus: ({ editor }) => setTimeout(() => editor.commands.focus("end"), 30) })
+  const editor = new Editor({ element: at, extensions: [StarterKit, Chip], editorProps: { attributes: { class: "f", "aria-label": id, role: "textbox", "aria-multiline": "true" } }, parseOptions: { preserveWhitespace: "full" }, content: html })
   read[id] = () => editor.getText({ blockSeparator: "¶" })
-  editor.commands.setTextSelection(editor.state.doc.content.size)
 }
 const area = document.createElement("textarea"); area.ariaLabel = "area"; area.value = "First line.\n" + line; area.rows = 3; document.getElementById("all").append(area)
-area.onfocus = () => area.setSelectionRange(area.value.length, area.value.length)
 read.area = () => area.value.replaceAll("\n", "¶")
+// What the page itself sees, printed when a case fails: whether it has focus, where its caret is, and the keys that reached it.
+let keys = 0
+addEventListener("keydown", () => keys++, true)
+read.state = () => { const at = getSelection(), field = document.activeElement; return `focus ${document.hasFocus()}, in ${field?.ariaLabel}, caret ${field?.selectionStart ?? at.focusOffset} in ${at.focusNode?.nodeName}, keys ${keys}` }
 setInterval(() => { document.title = "swap " + JSON.stringify(Object.fromEntries(Object.entries(read).map(([id, f]) => [id, f()]))) }, 50)
 </script></html>
