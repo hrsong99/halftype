@@ -27,7 +27,7 @@ Type your own words with the reading live underneath, then correct what it got w
     bench/garble/run.sh test                          # the three models; about 5 minutes a level with all 150 sentences
     bench/garble/run.sh dev <model.gguf> -- n=10 levels=fast,sloppy show=5
 
-`RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `sure=0.9 least=1` (fix each word for good, as the app does), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
+To see if a line reads the same every time, repeat a `.jsonl` of that line alone: seconds a run, not a minute. `RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `sure=0.9 least=1` (fix each word for good, as the app does), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
 
 | Level | Between letters | Each press strays by (SD) | Slips per letter |
 |---|---|---|---|
