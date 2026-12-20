@@ -69,7 +69,9 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
 
     /// Once one case fails the rest are skipped: this holds the user's keyboard.
     static var failed = false
-    @Test(arguments: cases) func swapsExactlyTheOfferedText(_ id: String) async throws {
+    /// Typed at `gap` ms a key through the whole path: real key events, the real tap, reads of the real field. Only the model is a fake, which takes
+    /// 40 ms as the real one does. What was in the field before stays as it is, slips and all.
+    @Test(arguments: cases.map { ($0, 60) } + [("one", 25), ("wrapped", 25), ("area", 25)]) func fixesWhatIsTyped(_ id: String, _ gap: Int) async throws {
         guard !Self.failed else { return }
         Self.failed = true
         try #require(AXIsProcessTrusted())
@@ -81,43 +83,45 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
         }, "no field \(id)")
         #expect(await wait { truth(id) != nil }, "the page's title never came")
         let e = try #require(field), before = try #require(truth(id))
-        try await caretToEnd(e, id, "so teh wrold is round ")
+        try await caretToEnd(e, id, " ")
 
-        let tap = FakeTap(), panel = QuietPanel(), watcher = Watcher(tap: tap, panel: panel), model = CountingCompleter("")
-        model.reading = { $0.replacingOccurrences(of: "teh", with: "the").replacingOccurrences(of: "wrold", with: "world") }
+        let tap = KeyTap(), panel = QuietPanel(), watcher = Watcher(tap: tap, panel: panel), model = CountingCompleter("")
+        model.slips = ["teh": "the", "wrold": "world", "fo": "of"]
+        model.answering = { answer in DispatchQueue.global().asyncAfter(deadline: .now() + 0.04, execute: answer) }
         watcher.completer = model
-        watcher.focused = e
         watcher.fixes.store(true, ordering: .relaxed)
-        watcher.pause = 0.02
-        let why = Mutex<[Watcher.Why]>([])
-        watcher.onWhy = { now, _ in why.withLock { $0.append(now) } }
-        let real = watcher.read
-        // As if typed since focus: the first read finds the field without its last line.
-        let first = Atomic<Bool>(true)
-        watcher.read = { e in
-            guard var reading = real(e) else { return nil }
-            if first.exchange(false, ordering: .relaxed) { reading.field.before = String(reading.field.before.dropLast("so teh wrold is round ".count)) }
-            return reading
+        let went = Mutex<(in: Int, refused: Int, ms: [Int])>((0, 0, [])), select = tap.select, fixed = tap.onFixed
+        tap.select = { swap in
+            let began = Date(), out = select(swap)
+            went.withLock { $0.ms.append(Int(Date().timeIntervalSince(began) * 1000)) }
+            return out
         }
-        watcher.scheduleUpdate()
+        tap.onFixed = { swap, done in
+            went.withLock { if done { $0.in += 1 } else { $0.refused += 1 } }
+            fixed?(swap, done)
+        }
+        try #require(tap.start(), "no tap")
+        defer { tap.stop(); watcher.unbind() }
+        watcher.bind(pid: browser!)
+        try #require(await wait(2) { watcher.queue.sync { watcher.focused.map { CFEqual($0, e) } ?? false } }, "not the focused field")
         await watcher.settle()
-        tap.state.withLock { $0.typed += 22; $0.generation += 1 }
-        // Read again and again, as the host's own notifications have the app do: the first read can come before its caret has a place.
-        let offered = await wait(2) { watcher.scheduleUpdate(); return tap.state.withLock { $0.swap != nil } }
-        if !offered { let now = Reader.read(e); print("\(id): why \(why.withLock { $0 }), caret \(String(describing: now?.caret)), frame \(String(describing: now?.frame)), before \(String(reflecting: now?.field.before)), after \(String(reflecting: now?.field.after))") }
-        try #require(offered, "no offer in \(id): \(model.lines.withLock { $0 })")
-        #expect(tap.state.withLock { $0.swap?.old } == "eh wrold is round ")
 
-        let began = Date()
-        let took = Mutex<TimeInterval>(-1), select = tap.select
-        tap.select = { swap in let ok = select(swap); took.withLock { $0 = ok ? Date().timeIntervalSince(began) : -1 }; return ok }
-        #expect(tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true)!) { $0.postToPid(browser!) })
-        try #require(took.withLock { $0 } >= 0, "\(id) didn't confirm the selection")
-        let expected = before.replacingOccurrences(of: "so teh wrold is round ", with: "so the world is round ")
-        let landed = await wait(2) { truth(id) == expected }
-        print("\(id): selected in \(Int(took.withLock { $0 } * 1000)) ms, in the page by \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+        for c in "teh end fo teh wrold is teh end " {
+            // Never into the user's own app.
+            try #require(NSWorkspace.shared.frontmostApplication?.processIdentifier == browser, "the browser isn't in front")
+            let units = Array(String(c).utf16)
+            for down in [true, false] {
+                let key = CGEvent(keyboardEventSource: nil, virtualKey: c == " " ? 49 : 0, keyDown: down)!
+                key.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                key.post(tap: .cghidEventTap)
+            }
+            try await Task.sleep(for: .milliseconds(gap))
+            watcher.scheduleUpdate()
+        }
+        let expected = before + "the end of the world is the end "
+        let landed = await wait(3) { watcher.scheduleUpdate(); return truth(id) == expected }
+        print("\(id), \(gap) ms a key: \(went.withLock { "\($0.in) swaps, \($0.refused) refused, held the keys for \($0.ms) ms" })")
         try #require(landed, "\(id) holds \(truth(id) ?? "nothing")")
-        try #require(await wait { Reader.read(e)?.field.before.hasSuffix("so the world is round ") == true }, "the caret is after it")
         Self.failed = false
         watcher.hideNow()
     }
@@ -126,10 +130,10 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
     @Test func textThatIsNotThereIsNeverReplaced() async throws {
         guard !Self.failed else { return }
         let e = try #require(walk(app) { AX.get($0, "AXDescription") as? String == "one" })
-        try await caretToEnd(e, "one", " is round ")
+        try await caretToEnd(e, "one", " ")
         let held = try #require(Reader.read(e)?.field.before), page = truth("one")
         let began = Date()
-        #expect(!AX.select(e, at: held.utf16.count - 4, "nope"))
+        #expect(AX.select(e, at: held.utf16.count - 4, "nope") == .no)
         let took = Int(Date().timeIntervalSince(began) * 1000), range = AX.range(AX.get(e, "AXSelectedTextRange"))
         // At once, not in a while: the next key comes right behind.
         print("refused in \(took) ms, caret \(range?.location ?? -1)+\(range?.length ?? -1) of \(held.utf16.count), page: \(truth("state") ?? "-")")

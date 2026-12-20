@@ -258,13 +258,48 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func pruneTyping() {
         if let months = keepTyping.months, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) { typing?.prune(before: cutoff) }
     }
-    /// A trial, with no setting in the window: the one app whose sloppy typing is fixed, by bundle id (`defaults write app.halftype.Halftype
-    /// fixIn <id>`). Nothing set: off, and no sign of it. The menu's item switches it, in that app only.
-    private var fixIn: String? { UserDefaults.standard.string(forKey: "fixIn") }
-    private var fixOn: Bool { UserDefaults.standard.object(forKey: "fixOn") as? Bool ?? true }
-    @objc private func toggleFix() {
-        UserDefaults.standard.set(!fixOn, forKey: "fixOn")
-        rebind()
+    /// Fixes sloppy typing as you go (`Watcher.fixes`). A beta, off by default: it changes what you typed without asking.
+    @Published var fixesTyping = UserDefaults.standard.bool(forKey: "fixesTyping") {
+        didSet { UserDefaults.standard.set(fixesTyping, forKey: "fixesTyping"); rebind() }
+    }
+    /// Nil for a model of the user's own, which is asked and may say nothing.
+    var modelFixes: Bool { activePath.flatMap { path in ModelStore.models.first { store.path($0).path == path } }?.fixes ?? true }
+    /// Where a line is code or a command, every name looks like a slip.
+    static let codeApps: Set<String> = ["com.apple.dt.Xcode", "com.apple.Terminal", "com.googlecode.iterm2", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
+                                        "com.mitchellh.ghostty", "com.sublimetext.4", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "com.exafunction.windsurf"]
+    static func writesCode(_ id: String) -> Bool { codeApps.contains(id) || id.hasPrefix("com.jetbrains.") }
+
+    /// Words the user put back after a fix changed them, or typed in a wrong one's place, newest last: never changed again, and named to the model.
+    /// Sealed as saved typing is, in a file of its own; a record "-word" takes one back.
+    @Published private(set) var ownWords: [String] = [] { didSet { let words = ownWords, watcher = watcher; watcher.queue.async { watcher.mine = words } } }
+    private lazy var wordFile: Typing? = App.tallyFile == nil ? nil : Typing(file: App.support.appendingPathComponent("words.sealed"), deleteKey: { true })
+    func loadWords() {
+        loading.async { [self] in
+            guard let file = DispatchQueue.main.sync(execute: { wordFile }), file.exists else { return }
+            let words = App.words(file.all().map(\.text))
+            DispatchQueue.main.async { self.ownWords = words }
+        }
+    }
+    static func words(_ records: [String]) -> [String] {
+        records.reduce(into: []) { words, record in
+            words.removeAll { $0.lowercased() == record.drop { $0 == "-" }.lowercased() }
+            if !record.hasPrefix("-") { words.append(record) }
+        }
+    }
+    /// A word they typed and a fix took away is theirs, whatever it is. One put in by hand is only if the Mac's dictionary hasn't got it: the
+    /// model knows the rest. One taken back for another was no word of theirs.
+    func learn(_ lessons: [Done.Lesson]) {
+        for lesson in lessons {
+            var records = ownWords.contains { $0.lowercased() == lesson.instead } ? ["-" + lesson.instead] : []
+            let known = NSSpellChecker.shared.checkSpelling(of: lesson.word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
+            if lesson.restored || !known, !ownWords.contains(lesson.word) { records.append(lesson.word) }
+            for text in records { wordFile?.append(Typing.Record(date: Date(), context: "", text: text), began: Date()) }
+            if !records.isEmpty { ownWords = App.words(ownWords + records) }
+        }
+    }
+    @discardableResult func forgetWords() -> Bool {
+        ownWords = []
+        return wordFile?.deleteAll() ?? true
     }
 
     @Published var pausedApps = Set(UserDefaults.standard.stringArray(forKey: "pausedApps") ?? []) {
@@ -312,6 +347,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         }
         onboarding = !defaults.bool(forKey: "onboarded")
         applySaving()
+        watcher.onLessons = { [weak self] lessons in DispatchQueue.main.async { self?.learn(lessons) } }
+        loadWords()
         watcher.onVisit = { [weak self] context, text, began in self?.typing?.append(Typing.Record(date: Date(), context: context, text: text), began: began) }
         pruneTyping()
         // The app runs for weeks between launches, so Keep is applied each new day too, not only at launch.
@@ -457,7 +494,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             watcher.unbind(binding: binding)
             return
         }
-        watcher.fixes.store(fixOn && fixIn != nil && front.bundleIdentifier == fixIn, ordering: .relaxed)
+        watcher.fixes.store(fixesTyping && !App.writesCode(front.bundleIdentifier ?? ""), ordering: .relaxed)
         binding += 1
         watcher.bind(pid: front.processIdentifier, binding: binding)
     }
@@ -721,7 +758,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             let pause = menu.addItem(withTitle: "Pause in \(front.localizedName ?? id)", action: #selector(togglePause), keyEquivalent: "")
             pause.state = pausedApps.contains(id) ? .on : .off
             pause.representedObject = id
-            if id == fixIn { menu.addItem(withTitle: "Fix Typing in \(front.localizedName ?? id)", action: #selector(toggleFix), keyEquivalent: "").state = fixOn ? .on : .off }
         }
         menu.addItem(.separator())
         if let line = line(for: why) { menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false }

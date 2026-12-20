@@ -834,17 +834,6 @@ final class QuietPanel: GhostPanel {
         return fits.map { String(drawn.prefix($0)) } ?? drawn
     }
     override func orderFrontRegardless() {}
-    /// Never the real card, which would come up on the screen.
-    var fix: Fix?
-    override func show(_ fix: Fix, caret: CGRect, field: CGRect) -> Bool {
-        hideGhost()
-        self.fix = fix
-        return true
-    }
-    override func hideGhost() {
-        super.hideGhost()
-        fix = nil
-    }
 }
 
 final class CountingCompleter: Completer, @unchecked Sendable {
@@ -859,12 +848,19 @@ final class CountingCompleter: Completer, @unchecked Sendable {
     /// True answers word by word, as the engine streams once the first word has passed the gate.
     var streams = false
     init(_ text: String) { self.text = text }
-    /// What each line was meant as, and every line asked about.
-    var reading: (@Sendable (String) -> String?)?
+    /// The words it puts right, as `Fixer` would: a word has settled once another has followed it. And every line asked about.
+    var slips: [String: String] = [:]
+    /// Told of each answer, to hold it back as a model that takes its time would.
+    var answering: (@Sendable (_ answer: @escaping @Sendable () -> Void) -> Void) = { $0() }
     let lines = Mutex<[[String]]>([])
-    func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (String?) -> Void) {
+    func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
         lines.withLock { $0.append([context, typed]) }
-        onResult(reading?(typed))
+        let ends = typed.indices.filter { typed[$0] == " " && $0 > typed.startIndex && typed[typed.index(before: $0)] != " " }.map { typed.distance(from: typed.startIndex, to: $0) }
+        func reading(_ end: Int?) -> Fix.Reading? {
+            end.map { Fix.Reading(text: typed.prefix($0).split(separator: " ", omittingEmptySubsequences: false).map { slips[String($0)] ?? String($0) }.joined(separator: " "), keys: $0) }
+        }
+        let answer = Fix.Answer(settled: reading(ends.dropLast().last), ending: reading(ends.last))
+        answering { onResult(answer) }
     }
     func suggest(prefix: String, fragment: String, composing: String, onResult: @escaping @Sendable (Suggestion?) -> Void) {
         asks.add(1, ordering: .relaxed)
@@ -1089,93 +1085,148 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         tap.blocked.withLock { $0 = nil }
         #expect(await why(Field(before: "hello")) { $0.read = { _ in nil } }.1 == 0, "the start, unreadable, is no change")
     }
-    /// A watcher that fixes, on a field focused while empty.
-    func fixing(_ model: CountingCompleter) async -> Watcher {
-        let watcher = watcher(Field(before: ""), completer: model)
+    /// A watcher that fixes, on a field focused while empty, whose host has selections and takes what's posted.
+    func fixing(_ slips: [String: String], pause: TimeInterval = 10) async -> (Watcher, CountingCompleter) {
+        let model = CountingCompleter(" there friend")
+        model.slips = slips
+        let watcher = watcher(Field(before: ""), completer: model), host = host, tap = tap
+        watcher.writes = { _ in true }
         watcher.fixes.store(true, ordering: .relaxed)
-        watcher.pause = 0.02
+        watcher.pause = pause
+        tap.select = { swap in
+            host.now.withLock {
+                guard $0.field.before.hasSuffix(swap.old), $0.field.before.utf16.count == swap.at + swap.old.utf16.count else { return .late }
+                $0.field.before.removeLast(swap.old.count)
+                return .yes
+            }
+        }
+        tap.nudge = { [self] in
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 127, keyDown: true)!
+            event.setIntegerValueField(.eventSourceUserData, value: KeyTap.fixEvent)
+            _ = tap.handle(.keyDown, event, post: insert)
+            watcher.scheduleUpdate()
+        }
         watcher.scheduleUpdate()
         await watcher.settle()
-        return watcher
+        return (watcher, model)
     }
-    /// As keys would bring it.
-    func type(_ text: String, _ watcher: Watcher, keys: Int? = nil) async {
-        let was = host.now.withLock { let was = $0.field.before; $0.field = Field(before: text); return was }
-        tap.state.withLock { $0.typed += keys ?? max(0, text.count - was.count); $0.generation += 1 }
+    nonisolated func insert(_ event: CGEvent) {
+        var length = 0, units = [UniChar](repeating: 0, count: 32)
+        event.keyboardGetUnicodeString(maxStringLength: 32, actualStringLength: &length, unicodeString: &units)
+        let text = String(utf16CodeUnits: units, count: length)
+        if event.type == .keyDown { host.now.withLock { $0.field.before += text } }
+    }
+    /// One key after another, through the tap and into the host.
+    func type(_ text: String, _ watcher: Watcher) async {
+        for c in text {
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!, units = Array(String(c).utf16)
+            key.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            if !tap.handle(.keyDown, key, post: insert) { insert(key) }
+            watcher.scheduleUpdate()
+            await watcher.settle()
+        }
+    }
+    /// The field changed by other means than keys: an undo, a paste, a message sent.
+    func put(_ before: String, _ watcher: Watcher) async {
+        host.now.withLock { $0.field = Field(before: before) }
+        tap.state.withLock { $0.generation += 1; $0.swap = nil; $0.pending = nil }
         watcher.scheduleUpdate()
         await watcher.settle()
-        try? await Task.sleep(for: .milliseconds(60))
-        await watcher.settle()
     }
-    func swap() -> KeyTap.Swap? { tap.state.withLock { $0.swap } }
+    var text: String { host.now.withLock { $0.field.before } }
 
-    @Test func aPauseOffersTheFixedLineAndTabSwapsIt() async throws {
-        let model = CountingCompleter(" there friend")
-        model.reading = { $0.replacingOccurrences(of: "wrold", with: "world").replacingOccurrences(of: "yuo", with: "you") }
-        let watcher = await fixing(model)
+    @Test func aWordIsPutRightOnceTheNextIsTyped() async {
+        let (watcher, model) = await fixing(["teh": "the", "wrold": "world"])
         defer { watcher.hideNow() }
-        await type("hello world ", watcher)
-        #expect(swap() == nil && armed() != nil, "nothing to fix: the suggestion stays")
-        await type("hello wrold ", watcher)
-        let offer = try #require(swap())
-        #expect(offer.at == 7 && offer.old == "rold " && offer.new == "orld " && offer.before == "hello w")
-        #expect(armed() == nil && panel.fix?.words == ["hello", "world"], "one Tab, one meaning")
-
-        // Tab: the host confirms the selection, and only then is anything typed.
-        var posted = "", selected: KeyTap.Swap?
-        tap.select = { selected = $0; return true }
-        let tab = CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true)!
-        #expect(tap.handle(.keyDown, tab) { event in
-            var length = 0, units = [UniChar](repeating: 0, count: 32)
-            event.keyboardGetUnicodeString(maxStringLength: 32, actualStringLength: &length, unicodeString: &units)
-            if event.type == .keyDown { posted += String(utf16CodeUnits: units, count: length) }
-        }, "the app never sees that Tab")
-        #expect(selected?.old == "rold " && posted == "orld ")
-        #expect(tap.handle(.keyDown, tab) { _ in }, "nor a second one right after")
-        await type("hello world ", watcher)
-        #expect(swap() == nil && armed() != nil, "suggestions go on from the fixed line")
-        await type("hello world yuo ", watcher)
-        #expect(model.lines.withLock { $0.last } == ["\nhello world", " yuo "], "what was fixed isn't read again")
-        #expect(swap()?.old == "uo ")
+        await type("so teh ", watcher)
+        #expect(text == "so teh ", "what follows may say otherwise")
+        await type("wrold", watcher)
+        #expect(text == "so teh wrold")
+        await type(" ", watcher)
+        #expect(text == "so the wrold ", "and what isn't settled stays as typed")
+        await type("is round", watcher)
+        #expect(text == "so the world is round")
+        #expect(armed() != nil, "suggestions go on from the fixed line")
+        #expect(model.lines.withLock { $0.last } == ["\nso the world", " is round"], "what has settled is context, not read again")
     }
-    @Test func aHostThatDoesNotConfirmKeepsItsText() async {
-        let model = CountingCompleter("")
-        model.reading = { _ in "hello world" }
-        let watcher = await fixing(model)
+    @Test func keysTypedWhileItReadsGoOnTheEndOfTheFix() async {
+        let (watcher, model) = await fixing(["teh": "the"])
         defer { watcher.hideNow() }
-        await type("hello wrold ", watcher)
-        tap.select = { _ in false }
-        var posted = 0
-        let typed = tap.state.withLock { $0.typed }
-        #expect(swap() != nil)
-        #expect(tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true)!) { _ in posted += 1 })
-        #expect(posted == 0 && tap.state.withLock { $0.pending == nil && $0.typed == typed }, "nothing typed, so a paste next isn't taken for typing")
-    }
-    @Test func typingOnEscAndOtherTextLeaveTheLineAlone() async {
-        let model = CountingCompleter(" there friend")
-        model.reading = { $0.replacingOccurrences(of: "wrold", with: "world") }
-        let watcher = await fixing(model)
-        defer { watcher.hideNow() }
-        await type("hello wrold ", watcher)
-        #expect(swap() != nil)
-        #expect(!tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!) { _ in })
-        #expect(swap() == nil, "a key typed on is the app's, and the offer is gone before it lands")
-        await type("hello wrold a ", watcher)
-        #expect(swap() != nil)
-        #expect(tap.handle(.keyDown, CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!) { _ in }, "Esc is ours while a fix shows")
+        let held = Mutex<[@Sendable () -> Void]>([])
+        model.answering = { answer in held.withLock { $0.append(answer) } }
+        await type("so teh end is", watcher)
+        #expect(held.withLock { $0.count } == 1, "one read at a time")
+        model.answering = { $0() }
+        held.withLock { $0.first }?()
         await watcher.settle()
-        #expect(panel.fix == nil)
-        await type("hello wrold a b ", watcher)
-        #expect(swap() == nil && model.lines.withLock { $0.last } == ["\nhello wrold a", " b "], "what Esc turned down isn't offered again")
-        await type("hello wrold a b hello wrold pasted ", watcher, keys: 1)
-        #expect(swap() == nil, "a paste is left alone")
-        await type("", watcher)
+        #expect(text == "so the end is", "\(text)")
+    }
+    @Test func aPauseOrReturnPutsTheLastWordsRight() async {
+        let (watcher, _) = await fixing(["teh": "the", "wrold": "world"], pause: 0.02)
+        defer { watcher.hideNow() }
+        await type("so teh wrold ", watcher)
+        #expect(await soon { text == "so the world " })
+
+        watcher.pause = 10
+        await put("", watcher)
         await type("a wrold ", watcher)
-        #expect(swap() != nil, "a new message starts afresh")
+        #expect(text == "a wrold ")
+        let key = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)!
+        #expect(!tap.handle(.keyDown, key, post: insert) && text == "a world ", "in before the Return, which the app still gets")
+    }
+    @Test func aHostThatWontSelectKeepsItsTextAndIsLeftAlone() async {
+        let (watcher, model) = await fixing(["teh": "the"])
+        defer { watcher.hideNow() }
+        let asked = Atomic<Int>(0)
+        tap.select = { _ in asked.add(1, ordering: .relaxed); return .no }
+        let keys = tap.state.withLock { $0.typed }
+        await type("teh cat teh cat teh cat ", watcher)
+        #expect(text == "teh cat teh cat teh cat " && asked.load(ordering: .relaxed) == 2, "twice, and no more")
+        #expect(tap.state.withLock { $0.pending == nil && $0.typed == keys + 24 }, "nothing typed, so a paste next isn't taken for typing")
+        let reads = model.lines.withLock { $0.count }
+        await type("teh cat ", watcher)
+        #expect(model.lines.withLock { $0.count } == reads)
+    }
+    @Test func aWordPutBackIsLearntAndNeverChangedAgain() async {
+        let (watcher, _) = await fixing(["jiwon": "join"])
+        defer { watcher.hideNow() }
+        let told = Mutex<[Done.Lesson]>([])
+        watcher.onLessons = { lessons in told.withLock { $0 += lessons } }
+        await type("ask jiwon now ", watcher)
+        #expect(text == "ask join now ")
+        await put("ask jiwon now ", watcher)  // ⌘Z
+        #expect(told.withLock { $0 } == [.init(word: "jiwon", instead: "join", restored: true)])
+        await type("or later ok ", watcher)
+        #expect(text == "ask jiwon now or later ok ", "not changed back")
+        watcher.queue.sync { watcher.mine = ["jiwon"] }
+        await put("", watcher)
+        await type("jiwon said yes ", watcher)
+        #expect(text == "jiwon said yes ")
+    }
+    @Test func pastesSearchBoxesAndKoreanAreLeftAlone() async {
+        let (watcher, model) = await fixing(["teh": "the"])
+        defer { watcher.hideNow() }
+        await put("a paste with teh cat in it ", watcher)
+        await type("ok then ", watcher)
+        #expect(text == "a paste with teh cat in it ok then ")
+        await put("", watcher)
+        watcher.koreanInput.store(true, ordering: .relaxed)
+        await type("teh cat sat ", watcher)
+        #expect(text == "teh cat sat ")
+        watcher.koreanInput.store(false, ordering: .relaxed)
         watcher.fixes.store(false, ordering: .relaxed)
-        let asked = model.lines.withLock { $0.count }
-        await type("a wrold wrold ", watcher)
-        #expect(swap() == nil && model.lines.withLock { $0.count } == asked, "off: never asked")
+        await put("", watcher)
+        let reads = model.lines.withLock { $0.count }
+        await type("teh cat sat ", watcher)
+        watcher.writes = { _ in false }
+        watcher.fixes.store(true, ordering: .relaxed)
+        await put("", watcher)
+        await type("teh cat sat ", watcher)
+        #expect(text == "teh cat sat " && model.lines.withLock { $0.count } == reads, "off, or a search box: never asked")
+    }
+    @Test func learntWordsAreReadBackInOrderLessThoseTakenBack() {
+        #expect(App.words(["jiwon", "kubectl", "-jiwon", "Priya", "priya"]) == ["kubectl", "priya"])
+        #expect(App.writesCode("com.jetbrains.intellij") && App.writesCode("com.apple.Terminal") && !App.writesCode("com.t3tools.t3code"))
     }
     @Test func aFieldThatStopsBeingReadableSaysSo() async {
         let seen = Mutex<Watcher.Why?>(nil)
@@ -2010,6 +2061,17 @@ final class FakeServer: URLProtocol {
         shot.waitUntilExit()
         #expect(shot.terminationStatus == 0, "screencapture needs Screen Recording for the terminal running the tests")
         #expect(NSImage(contentsOf: file) != nil, "no picture of \(name)")
+    }
+
+    @Test func fixTypos() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (name, model, on, words) in [("off", 0, false, []), ("on", 0, true, ["kubectl", "Siobhan", "jiwon"]), ("qwen", 1, false, [])] as [(String, Int, Bool, [String])] {
+            let app = app { $0.trusted = true; $0.activePath = $0.store.path(ModelStore.models[model]).path; $0.learn(words.map { .init(word: $0, instead: "x", restored: true) }) }
+            let was = app.fixesTyping
+            app.fixesTyping = on
+            defer { app.fixesTyping = was }
+            try onScreen("18-fix-typos-\(name)", Root(app: app, page: .suggestions), CGSize(width: 860, height: 600))
+        }
     }
 
     @Test func states() throws {

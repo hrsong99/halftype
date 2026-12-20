@@ -16,26 +16,82 @@ import Testing
     #expect(Fix.open(String(repeating: "word ", count: 201), kept: "")?.context == long.context, "the start holds as keys come")
 }
 
-@Test func offersOnlyWhatIsWorthATab() throws {
-    func make(_ typed: String, _ reading: String, before: String? = nil) -> Fix? { Fix.make(before: before ?? typed, typed: typed, reading: reading) }
+@Test func swapsOnlyWordsThatChange() throws {
+    func make(_ typed: String, _ reading: String, keys: Int? = nil, before: String? = nil, mine: Set<String> = []) -> Fix? {
+        Fix.make(before: before ?? typed, typed: typed, reading: .init(text: reading, keys: keys ?? typed.count), mine: mine)
+    }
     #expect(make("see you there ", "See you there.") == nil, "case and punctuation are the writer's")
-    #expect(make("i want to go to the sto", "I want to go to the so") == nil, "the word at the caret may be half typed")
-    #expect(make("i wnat to go to the sto", "I want to go to the store") != nil)
-    #expect(make("see yuo.", "See you.") != nil, "a finished last word counts")
     #expect(make("hello", "") == nil)
 
-    let fix = try #require(make("we shuold go home now ", "we should go home now"))
-    #expect(fix.old == "uold go home now " && fix.new == "ould go home now ", "from the first character that differs, the last space kept")
-    #expect(fix.words == ["we", "should", "go", "home", "now"] && fix.changed == [1] && !fix.cut)
+    let fix = try #require(make("i shuold go home now ", "I should go home now"))
+    #expect(fix.old == "uold go home now " && fix.new == "ould go home now " && fix.rest == 0, "from the first letter that differs, the last space and the small i kept")
+    #expect(fix.changes == [.init(typed: "shuold", fixed: "should")])
 
-    let late = try #require(make(" one two three four fvie. ", "one two three four five."))
-    #expect(late.old == "vie. " && late.new == "ive. " && late.words == ["two", "three", "four", "five."] && late.changed == [3] && late.cut)
+    let going = try #require(make("so teh wrold is ro", "so the world", keys: 12))
+    #expect(going.old == "eh wrold is ro" && going.new == "he world is ro" && going.rest == 6, "what isn't read yet goes back as it was typed")
+    #expect(make("theweather is ", "the weather is")?.new == " weather is ")
+
+    #expect(make("ask jiwon abuot it ", "ask join about it", mine: ["jiwon"]) == nil, "a word they've put back is never changed again")
+    #expect(make("ask jiwon abuot it ", "ask jiwon about it", mine: ["jiwon"]) != nil)
 
     let curled = try #require(make("it's teh end ", "it's the end", before: "it’s teh end "))
     #expect(curled.old == "eh end " && curled.new == "he end ")
-    let early = try #require(make("its' teh ", "it's the", before: "its’ teh "))
-    #expect(early.old == "s’ teh ", "what is replaced is the field's own text, curled quote and all")
     // An empty side would leave a selection with nothing typed over it.
     let shorter = try #require(make("go home now qq ", "go home now"))
     #expect(!shorter.old.isEmpty && !shorter.new.isEmpty && "go home now qq ".dropLast(shorter.old.count) + shorter.new == "go home now ")
+}
+
+@Test func theContextIsCutInSteps() {
+    let text = String(repeating: "abcd ", count: 300)
+    #expect(Fix.tail("short") == "short")
+    #expect(Fix.tail(text).count <= 800 && text.hasSuffix(Fix.tail(text)))
+    #expect(Fix.tail(text + "more") == Fix.tail(text) + "more", "its start holds as text is added")
+}
+
+@Suite struct DoneTests {
+    typealias Lesson = Done.Lesson
+    /// "ask jiwon about it" with `jiwon` fixed into `join`, and more typed after.
+    func fixed() -> Done {
+        var done = Done("")
+        #expect(done.follow(before: "ask jiwon about", after: "").isEmpty)
+        done.settle("ask join about", [.init(typed: "jiwon", fixed: "join")])
+        #expect(done.follow(before: "ask join about it", after: "").isEmpty)
+        return done
+    }
+
+    @Test func puttingAWordBackTeachesIt() {
+        var undone = fixed()
+        #expect(undone.follow(before: "ask jiwon about it", after: "").isEmpty && undone.isOpen, "the last word may be half typed")
+        #expect(undone.follow(before: "ask jiwon about it ", after: "") == [Lesson(word: "jiwon", instead: "join", restored: true)])
+        #expect(!undone.isOpen && undone.text == "ask jiwon about it ", "and what they went back to is theirs")
+
+        var retyped = fixed()
+        for before in ["ask join ab", "ask join", "ask jo", "ask ", "ask J", "ask Jiwon"] { #expect(retyped.follow(before: before, after: "").isEmpty) }
+        #expect(retyped.follow(before: "ask Jiwon ", after: "") == [Lesson(word: "Jiwon", instead: "join", restored: true)], "as they spell it")
+    }
+
+    @Test func aWordPutRightByHandIsToldWhenTheCaretIsBackOrTheMessageSent() {
+        var back = fixed()
+        #expect(back.follow(before: "ask jiw", after: " about it").isEmpty)
+        #expect(back.follow(before: "ask jiwon about it.", after: "") == [Lesson(word: "jiwon", instead: "join", restored: true)])
+
+        var sent = fixed()
+        #expect(sent.follow(before: "ask jiwan", after: " about it").isEmpty)
+        #expect(sent.leave() == [Lesson(word: "jiwan", instead: "join", restored: false)] && sent == Done(""))
+        #expect(sent.leave().isEmpty)
+    }
+
+    @Test func anotherWordIsAChangeOfMind() {
+        var done = fixed()
+        #expect(done.follow(before: "ask ", after: "").isEmpty)
+        #expect(done.follow(before: "ask everyone ", after: "").isEmpty && !done.isOpen)
+    }
+
+    @Test func lookingBackOrPastingTeachesNothing() {
+        var looked = fixed()
+        #expect(looked.follow(before: "ask", after: " join about it").isEmpty && looked.isOpen)
+        #expect(looked.follow(before: "ask join about it", after: "").isEmpty && !looked.isOpen && looked.text == "ask join about")
+        var pasted = fixed()
+        #expect(pasted.follow(before: "something else entirely ", after: "", pasted: true).isEmpty && pasted.text == "something else entirely ")
+    }
 }

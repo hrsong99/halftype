@@ -30,5 +30,6 @@ Simple, and robust against the realistic threats (another user or app on the Mac
 - One file in Application Support, encrypted (AES-GCM, CryptoKit) with a key in the user's Keychain, so a copied file or a Time Machine backup is unreadable without their login; excluded from backups anyway.
 - Delete All, one button, removes the file and the key; turning the option off asks to delete. Keep: 1 month, 6 months (default), 1 year or all, older records dropped at launch and on change.
 - The user can see what's kept (count, date range, and the text itself on request).
+- Fix Typos As You Type keeps its learnt words (`words.sealed`, built 2026-12-20) by the same rules, through the same `Typing`: single words, only with that beta on, shown under Suggestions with Forget All; Delete All removes them too, as it deletes their key.
 - Never in logs, crash reports or Stats; uploaded only for a training run the user starts, as today (`lab/cloud/`).
 - Codex reviews it as security-sensitive before it merges.

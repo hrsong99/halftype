@@ -6,7 +6,7 @@ A menu-bar Mac app: inline Korean and English suggestions from a local model. Re
 - **No private text, ever.** Nothing from anyone's messages goes in this repo: not tests, docs, commit messages or screenshots. Test strings are invented, and benchmark results are aggregates only. Replay traces hold typed text and stay out.
 - **Privacy claims in the README (its Privacy section) are promises.** A change that touches one changes the README in the same commit:
   - No network except `ModelStore`'s model URLs, Sparkle's update feed, the early-bird email on Notify Me (`App.notifyMe`) and, once it ships, Personal Model's opt-in training upload.
-  - No typed text in logs, no Screen Recording, secure fields skipped. Typed text on disk only as saved typing (`Typing`, `Visit`; on by default, explained under General only, John 2026-11-11), and only as `docs/pricing.md` "Saved typing" lists.
+  - No typed text in logs, no Screen Recording, secure fields skipped. Typed text on disk only as saved typing (`Typing`, `Visit`; on by default, explained under General only, John 2026-11-11), and only as `docs/pricing.md` "Saved typing" lists (Fix Typos' learnt words too).
 - **Licences.** AGPL, GPL and unlicensed projects in `CREDITS.md` gave ideas only. No code from them. A new borrowed idea gets a row there, with its licence checked.
 - **https://halftype.app serves `docs/site/a2`** (publish with `docs/site/deploy.sh`) **and repeats the README's claims and numbers.** Change them together, and redeploy.
 - **Every number carries how it was measured**, here or in `docs/measuring.md`. Remeasure rather than edit one by hand.

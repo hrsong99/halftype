@@ -63,12 +63,17 @@ llama_backend_init()
 var modelParams = llama_model_default_params()
 modelParams.n_gpu_layers = -1
 let model = llama_model_load_from_file(fileArg, modelParams)!
-var fixer: Fixer! = Fixer(model: model, sequences: Int32(number("seqs", 256)), batch: UInt32(number("ubatch", 512)))
+var fixer: Fixer! = Fixer(model: model, sequences: Int32(number("seqs", 128)), batch: UInt32(number("ubatch", 512)))
 guard fixer != nil else { fatalError("this model can't: its state doesn't batch") }
 for (name, at) in [("near", \Fixer.Price.near), ("far", \.far), ("miss", \.miss), ("repeated", \.repeated), ("apostrophe", \.apostrophe), ("extra", \.extra), ("brushed", \.brushed),
                    ("late", \.late), ("tau", \.tau), ("shift", \.shift), ("budget", \.perToken)] as [(String, WritableKeyPath<Fixer.Price, Float>)] { fixer.price[keyPath: at] = number(name, fixer.price[keyPath: at]) }
 fixer.beam = Int(number("beam", Float(fixer.beam)))
 fixer.margin = number("margin", fixer.margin)
+fixer.window = Int(number("window", Float(fixer.window)))
+fixer.share = number("sure", fixer.share)
+fixer.least = Int(number("least", Float(fixer.least)))
+fixer.most = Int(number("most", Float(fixer.most)))
+fixer.slack = Int(number("slack", Float(fixer.slack)))
 
 // MARK: The simpler way
 
@@ -131,30 +136,38 @@ let rounds = real.reduce(into: [String]()) { if !$0.contains($1.round!) { $0.app
 for level in real.isEmpty ? levels : rounds where wanted?.contains(level.name) ?? true {
     let lines = real.isEmpty ? rows.prefix(limit).map { Typed(round: nil, meant: $0[2], context: $0[1].replacingOccurrences(of: "\\n", with: "\n"), keys: []) } : real.filter { $0.round == level.name }
     var total = 0, raw = 0, mac = 0, atSpace = 0, atEnd = 0, perfect = 0, ms: [Double] = [], behind: [Float] = [], shown = 0
-    var decodes = 0, decoded = 0
+    var decodes = 0, decoded = 0, swaps = 0, late: [Float] = [], lateKeys: [Float] = [], retyped: [Float] = []
     for (i, line) in lines.enumerated() {
         var r = Random(s: UInt64(i) &* 1_000_003 &+ 17)
         let truth = line.meant!, (keys, ends) = real.isEmpty ? garble(truth, level, &r) : (line.pressed, []), typed = string(keys), want = words(truth)
         total += want.count; raw += wrong(typed, truth); mac += wrong(macAutocorrect(typed), truth)
-        let before = context ? line.context + "\n" : "\n"
+        // words=Priya,kubectl: the writer's own words, as the app has them once they've put one back.
+        var before = (opt["words"].map { $0.replacingOccurrences(of: ",", with: ", ") + "\n\n" } ?? "") + (context ? line.context + "\n" : "\n")
         _ = fixer.read([], after: before)  // The line before is read before the first key.
         var now: [Int: String] = [:], fixed = "", free = keys.first?.ms ?? 0, lag: [Float] = []
         // Against the keys' own clock: while one read runs more keys come, and the next read takes them all.
         // times=no: as if only the typed text were known, so every place out of order costs the same and any repeat may be a burst's.
         let read = opt["times"] == "no" ? keys.indices.map { Key(char: keys[$0].char, ms: Float($0) * number("gap", 60)) } : keys
-        var k = 0
+        var k = 0, from = 0, done = ""
         while k < keys.count {
             free = max(free, keys[k].ms)
             var to = k + 1
             while to < keys.count, keys[to].ms <= free { to += 1 }
             let t = DispatchTime.now().uptimeNanoseconds
             if opt["cold"] == "yes" { to = keys.count }
-            let text = fixer.read(Array(read[..<to]), after: before)!
+            let text = done + fixer.read(Array(read[from..<to]), after: before)!
             decodes += fixer.decodes; decoded += fixer.decoded; fixed = text
             ms.append(Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6)
             free += Float(ms.last!)
             for i in k..<to { now[i + 1] = text; lag.append(free - keys[i].ms) }
             k = to
+            // sure=0.99: fixed for good as soon as readings with that share of the probability agree, and read on from there.
+            if opt["sure"] != nil, let settled = fixer.settled(whole: k == keys.count) {
+                let was = string(Array(keys[from..<(from + settled.keys)])), changed = words(was) != words(settled.text)
+                guard changed || settled.text.split(separator: " ").count > 8 else { continue }
+                if changed, let end = keys[..<(from + settled.keys)].lastIndex(where: { $0.char != 32 }) { swaps += 1; late.append(free - keys[end].ms); lateKeys.append(Float(k - 1 - end)); retyped.append(Float(k - from)) }
+                done += settled.text; before += settled.text; from += settled.keys
+            }
         }
         // Which key ends a word isn't known for real typing: each space stands for one, and "at the space" isn't scored.
         for e in real.isEmpty ? Set(ends) : Set(keys.indices.filter { keys[$0].char == 32 }.map { $0 + 1 }) where e > 0 { behind.append(lag[e - 1]) }
@@ -171,6 +184,11 @@ for level in real.isEmpty ? levels : rounds where wanted?.contains(level.name) ?
     ms.sort(); behind.sort()
     print(level.name.padding(toLength: 12, withPad: " ", startingAt: 0), percent(raw, total), "|", percent(mac, total), "|", real.isEmpty ? percent(atSpace, total) : "    -", "|", percent(atEnd, total),
           String(format: "(%d of %d lines perfect) | %.0f %.0f %.0f | %.0f %.0f | %.1f %.1f", perfect, lines.count, ms[ms.count / 2], ms[ms.count * 95 / 100], ms.last!, behind[behind.count / 2], behind[behind.count * 95 / 100], Double(decoded) / Double(ms.count), Double(decodes) / Double(ms.count)))
+    if opt["sure"] != nil {
+        late.sort(); lateKeys.sort(); retyped.sort()
+        func at(_ a: [Float], _ p: Int) -> Float { a.isEmpty ? 0 : a[min(a.count - 1, a.count * p / 100)] }
+        print(String(format: "             %d swaps; after a fixed stretch's last letter, p50 p95 max: %.0f %.0f %.0f ms, %.0f %.0f %.0f keys; keys read afresh %.0f %.0f %.0f", swaps, at(late, 50), at(late, 95), at(late, 100), at(lateKeys, 50), at(lateKeys, 95), at(lateKeys, 100), at(retyped, 50), at(retyped, 95), at(retyped, 100)))
+    }
     fflush(stdout)
 }
 fixer = nil

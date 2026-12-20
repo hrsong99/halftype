@@ -264,7 +264,7 @@ extension Vocab {
     #expect(Fixer.Used().using(2).top == 2)
 }
 
-private final class Read: @unchecked Sendable { var last: String?, count = 0 }
+private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0 }
 
 @Test(needsModel) func fixesALineAsItGrowsAndShrinks() throws {
     let engine = try Engine(modelPath: modelPath!)
@@ -273,7 +273,7 @@ private final class Read: @unchecked Sendable { var last: String?, count = 0 }
         let read = Read(), done = DispatchSemaphore(value: 0)
         engine.fix(typed, after: context) { read.last = $0; done.signal() }
         done.wait()
-        return read.last
+        return read.last?.ending?.text
     }
     let line = "teh meetign is at noon tomorow "
     #expect(fix(line)?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true)
@@ -281,6 +281,13 @@ private final class Read: @unchecked Sendable { var last: String?, count = 0 }
     // Keys taken back, within what is held and beyond it, and typed again.
     for back in [6, 25] { #expect(fix(String(line.dropLast(back)) + line.suffix(back))?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true); _ = fix(String(line.dropLast(back))) }
     #expect(fix(line)?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true)
+    // What has settled becomes context, and the rest reads on as if it always had been.
+    let all = Read(), settled = DispatchSemaphore(value: 0)
+    engine.fix(line, after: "\n") { all.last = $0; settled.signal() }
+    settled.wait()
+    let start = try #require(all.last?.settled), rest = String(line.dropFirst(start.keys))
+    #expect(start.keys < line.count - 8 && "the meeting is at noon".hasPrefix(start.text.lowercased()), "\(start)")
+    #expect(fix(rest + "at teh office ", after: "\n" + start.text).map { (start.text + $0).lowercased() }?.hasPrefix("the meeting is at noon tomorrow at the office") == true)
     #expect(fix("Priya ships it ")?.hasPrefix("Priya ships it") == true, "what's right stays, capitals too")
     #expect(fix("한글") == nil, "not keys")
 
@@ -289,7 +296,7 @@ private final class Read: @unchecked Sendable { var last: String?, count = 0 }
     for n in 1...line.count { engine.fix(String(line.prefix(n)), after: "\n") { read.last = $0; read.count += 1; if n == line.count { done.signal() } } }
     #expect(run(engine, "Hello my", " fr") != nil)
     done.wait()
-    #expect(read.count <= 2 && read.last?.lowercased().hasPrefix("the meeting") == true)
+    #expect(read.count <= 2 && read.last?.ending?.text.lowercased().hasPrefix("the meeting") == true)
     engine.unload()
     #expect(fix(line) == nil, "unloaded: a fix never loads the model by itself")
     #expect(run(engine, "Hello my", " fr") != nil)

@@ -639,7 +639,8 @@ private struct SavedTyping: View {
                             isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             Button("Delete All", role: .destructive) {
                 if asking == .off { app.savesTyping = false }
-                failed = app.typing?.deleteAll() == false
+                let words = app.forgetWords()  // Sealed under the key this deletes.
+                failed = app.typing?.deleteAll() == false || !words
                 count()
             }
             if asking == .off { Button("Stop and Keep It") { app.savesTyping = false } }
@@ -899,6 +900,19 @@ private struct SuggestionsPage: View {
             }
             Row(title: "Length", note: app.length == .short ? "Ends sooner, so more of it is right." : "Goes on further, so a Tab can take more.") {
                 Choice(selection: $app.length, [(.long, "Long"), (.short, "Short")])
+            }
+            let fixNote = !app.modelFixes ? "Needs Gemma 4 E2B or Kanana 1.5: choose one under Models."
+                : app.fixesTyping ? "English only. Wrong? Undo or retype it, and it learns the word." : "Type fast and loose: typos are put right a word or two behind you."
+            Row(title: "Fix Typos As You Type", note: fixNote) {
+                Text("Beta").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 7).padding(.vertical, 2).background(Color.primary.opacity(0.07), in: Capsule())
+                Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden().disabled(!app.modelFixes && !app.fixesTyping)
+            }
+            if !app.ownWords.isEmpty {
+                Row(title: "Your Words", note: "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
+                    Button("Forget All") { app.forgetWords() }
+                }
+                .help(app.ownWords.reversed().joined(separator: ", "))
+                .padding(.leading, 16)
             }
             // Under its title at full width, as System Settings' Appearance: beside it, three tiles crush the title in a small window.
             VStack(alignment: .leading, spacing: 8) {

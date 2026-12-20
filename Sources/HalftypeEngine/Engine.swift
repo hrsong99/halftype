@@ -86,9 +86,9 @@ public final class Engine: @unchecked Sendable {
     public func cancel() { latest.add(1, ordering: .sequentiallyConsistent) }
 
     /// What `typed`, the end of a line after `context`, was meant as, or nil if it can't be read. A step at a time on the engine's queue, so a
-    /// suggestion asked for meanwhile waits for one step at most. Ask again with each key: a newer call ends this one, says nothing for it, and
-    /// goes on from where it got to.
-    public func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (String?) -> Void) {
+    /// suggestion asked for meanwhile waits for one step at most. Ask again once it has answered, with the keys that came since: it goes on from
+    /// where it got to, and so it does once a settled start has become the end of `context`. A newer call ends this one and says nothing for it.
+    public func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
         let id = latestFix.add(1, ordering: .sequentiallyConsistent).newValue
         // One even gap stands in for the keys' own times, which the field doesn't have: as accurate on real typing (bench/garble).
         let keys = typed.utf8.enumerated().map { Fixer.Key(char: $1, ms: Float($0) * 60) }
@@ -98,7 +98,7 @@ public final class Engine: @unchecked Sendable {
 
     public func cancelFix() { latestFix.add(1, ordering: .sequentiallyConsistent) }
 
-    private func stepFix(_ id: Int, _ keys: [Fixer.Key], _ context: String, _ onResult: @escaping @Sendable (String?) -> Void) {
+    private func stepFix(_ id: Int, _ keys: [Fixer.Key], _ context: String, _ onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
         guard latestFix.load(ordering: .sequentiallyConsistent) == id, !closed.load(ordering: .sequentiallyConsistent) else { return }
         // A suggestion loads the model, and reports if it can't.
         guard fixes, let model else { return onResult(nil) }
@@ -108,7 +108,11 @@ public final class Engine: @unchecked Sendable {
         }
         guard let fixer else { return onResult(nil) }
         do {
-            if let text = try fixer.advance(keys, after: context) { onResult(text) } else { queue.async { [self] in stepFix(id, keys, context, onResult) } }
+            guard try fixer.advance(keys, after: context) != nil else { return queue.async { [self] in stepFix(id, keys, context, onResult) } }
+            // A space or a full stop ends the last word; after anything else there may be more of it.
+            let whole = keys.last.map { !Fixer.isLetter(Fixer.lower($0.char)) && !(48...57).contains($0.char) && $0.char != 39 } ?? false
+            func reading(_ end: (text: String, keys: Int)?) -> Fix.Reading? { end.map { Fix.Reading(text: $0.text, keys: $0.keys) } }
+            onResult(Fix.Answer(settled: reading(fixer.settled(whole: whole)), ending: reading(fixer.ending(whole: whole))))
         } catch { onResult(nil) }
     }
 

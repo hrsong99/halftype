@@ -6,7 +6,7 @@ import notify
 
 /// The active tap, on its own thread. An accept is one transaction here: no AX, no queue, so nothing can come between the Tab
 /// and its text, and any other key or click disarms first, which leaves Tab the app's. A fix is the one exception: it must select
-/// what it replaces, so it waits for the host here, where the keys behind it wait too (`Swap`). Input means any event not marked as ours:
+/// what it replaces, so it waits for the host here, where the keys behind it wait too (`swapIn`). Input means any event not marked as ours:
 /// another program's synthetic key counts too, which errs towards disarming.
 class KeyTap: @unchecked Sendable {
     enum Decision: Equatable {
@@ -41,7 +41,7 @@ class KeyTap: @unchecked Sendable {
         var drawing = 0
     }
 
-    /// A fix Tab would swap in: the caret's line ends in `old` at `at`, in the host's own offsets. Set only by a shown card.
+    /// A fix ready to go in by itself: the caret's line ends in `old` at `at`, in the host's own offsets.
     struct Swap {
         var pid: pid_t
         var field: AXUIElement
@@ -50,6 +50,9 @@ class KeyTap: @unchecked Sendable {
         var new: String
         /// The field up to `old`.
         var before: String
+        /// The field's start that is done with once this is in, and the words it changes.
+        var settles: String
+        var changes: [Fix.Change]
     }
 
     struct State {
@@ -57,7 +60,7 @@ class KeyTap: @unchecked Sendable {
         /// before its read, through every later step, and may arm only under that value. A hide alone doesn't move it: see `hideOnMain`.
         var generation = 0
         var armed: Armed?
-        /// Never with `armed`: one Tab, one meaning.
+        /// Keys typed since it was made go onto its end; anything else done to the text ends it.
         var swap: Swap?
         /// A syllable may be open, for hosts that don't report marked text: the last physical key was a letter, or a Backspace with one
         /// open. A click, an arrow, Return or a shortcut commits it. Wrong towards true would type a stray jamo after a committed syllable.
@@ -97,13 +100,26 @@ class KeyTap: @unchecked Sendable {
     }
 
     /// Selects the text a fix replaces and says whether the host confirmed it. A fake in tests.
-    var select: (Swap) -> Bool = { AX.select($0.field, at: $0.at, $0.old) }
-    /// Given what the field holds up to the caret once the fix is in. Off this thread at once.
-    var onFixed: (@Sendable (_ text: String) -> Void)?
+    var select: (Swap) -> AX.Selected = { AX.select($0.field, at: $0.at, $0.old) }
+    /// A fix went in, before its text does, or the host wouldn't have it. Not for one that came too early, which may be tried again. Off this
+    /// thread at once.
+    var onFixed: (@Sendable (_ swap: Swap, _ done: Bool) -> Void)?
+    /// Has the armed fix go in now. The swap must happen in the tap's callback: what we post there goes ahead of every key waiting behind it,
+    /// and from anywhere else a key could land on the selected text first. So this sends a key of our own through the stream for `handle` to meet,
+    /// in its turn among the user's. No key has its code, and it holds no text, should it ever get past us.
+    var nudge: () -> Void = {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 127, keyDown: true) else { return }
+        event.keyboardSetUnicodeString(stringLength: 0, unicodeString: nil)
+        event.setIntegerValueField(.eventSourceUserData, value: KeyTap.fixEvent)
+        event.post(tap: .cgSessionEventTap)
+    }
 
     static let tabKey: Int64 = 48, escapeKey: Int64 = 53, backspaceKey: Int64 = 51
     /// Marks our own events, which are no input. They don't come back to a session tap (`tapPostEvent`), and any that do pass untouched.
     static let ownEvent: Int64 = 0x49544441
+    /// Marks `nudge`'s.
+    static let fixEvent: Int64 = 0x49544442
+    static let returnKeys: Set<Int64> = [36, 76]
 
     let state = Mutex(State())
     /// Off this thread at once. Given the generation this input moved to.
@@ -149,7 +165,7 @@ class KeyTap: @unchecked Sendable {
         }
     }
 
-    func disarm() { state.withLock { ($0.armed, $0.swap) = (nil, nil) } }
+    func disarm() { state.withLock { $0.armed = nil } }
 
     /// Nil if Tab would reach us now, so a ghost could be taken. Secure Input keeps keys from a tap that stays present and enabled.
     var obstacle: Obstacle? {
@@ -169,7 +185,7 @@ class KeyTap: @unchecked Sendable {
     func arm(_ armed: Armed, generation: Int) -> Bool {
         state.withLock {
             guard $0.generation == generation else { return false }
-            ($0.armed, $0.swap) = (armed, nil)
+            $0.armed = armed
             $0.held = nil
             return true
         }
@@ -178,8 +194,7 @@ class KeyTap: @unchecked Sendable {
     func arm(_ swap: Swap, generation: Int) -> Bool {
         state.withLock {
             guard $0.generation == generation else { return false }
-            ($0.armed, $0.swap) = (nil, swap)
-            $0.held = nil
+            $0.swap = swap
             return true
         }
     }
@@ -216,17 +231,42 @@ class KeyTap: @unchecked Sendable {
         return length > 0 && units[0] >= 0x20 && units[0] != 0x7F && !(0xF700...0xF8FF).contains(units[0])  // F7xx: arrows and function keys.
     }
 
+    /// Puts the armed fix in, on this thread: nothing is typed unless the host shows exactly the old text selected, so it can't take any other.
+    /// shortcut: a host that stalls holds every key on the Mac for up to half a second, once; the watcher then stops fixing in that field.
+    private func swapIn(_ post: (CGEvent) -> Void) {
+        guard let swap = state.withLock({ s in defer { s.swap = nil }; return s.swap }) else { return }
+        let selected = select(swap)
+        guard selected == .yes else { return selected == .no ? onFixed?(swap, false) ?? () : () }
+        state.withLock { s in
+            // A ghost drawn after the old text can't be taken after the new. A Tab meanwhile mustn't reach the app.
+            s.generation += 1
+            s.armed = nil
+            s.held = (swap.pid, Date() + s.holdFor)
+            // Reads while it lands are on the way to the whole.
+            s.pending = (swap.before, swap.before + swap.new)
+            s.typed += swap.new.count  // The writer's words, or a fix would pass for a paste.
+        }
+        onFixed?(swap, true)
+        Inserter.insert(swap.new, post: post)
+    }
+
     /// True swallows the event.
     func handle(_ type: CGEventType, _ event: CGEvent, post: (CGEvent) -> Void) -> Bool {
-        guard event.getIntegerValueField(.eventSourceUserData) != Self.ownEvent else { return false }
+        let mark = event.getIntegerValueField(.eventSourceUserData)
+        guard mark != Self.ownEvent else { return false }
+        if mark == Self.fixEvent {
+            swapIn(post)
+            return true
+        }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode), flags = event.flags
         let target = pid_t(event.getIntegerValueField(.eventTargetUnixProcessID))
+        // The last chance, as Return may send the message. Return itself comes after it.
+        if type == .keyDown, Self.returnKeys.contains(keyCode), state.withLock({ $0.swap?.pid == target }) { swapIn(post) }
         var plan: (strokes: [TwoSetLayout.Stroke]?, text: String, added: Int, words: Int)?
         var suggestion = 0, drawing = 0
         var generation = 0
         var held = false
         var refused: Taught?
-        var swap: Swap?
         var whole = false
         var through: (drawing: Int, text: String)?
         var length = 0, units = [UniChar](repeating: 0, count: 4)
@@ -234,15 +274,14 @@ class KeyTap: @unchecked Sendable {
         let typed = String(utf16CodeUnits: units, count: length)
         let decision = state.withLock { s -> Decision in
             let armed = s.armed.flatMap { $0.pid == target ? $0 : nil }  // A key for another app is that app's.
-            let offered = s.swap.flatMap { $0.pid == target ? $0 : nil }
-            let decision = Self.decide(type: type, keyCode: keyCode, flags: flags, armed: armed != nil || offered != nil)
+            let decision = Self.decide(type: type, keyCode: keyCode, flags: flags, armed: armed != nil)
             if let only = s.only, armed != nil, target == getpid(), let key = decision.taught, key != only {
                 refused = key
                 return .pass
             }
             // A held Tab changes nothing, so it is no input: the draw already on its way still arms.
             // Not Shift-Tab, which goes back a field.
-            if armed == nil, offered == nil, type == .keyDown, keyCode == Self.tabKey, flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty,
+            if armed == nil, type == .keyDown, keyCode == Self.tabKey, flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty,
                let h = s.held, h.pid == target, Date() < h.until {
                 held = true
                 return decision
@@ -250,7 +289,11 @@ class KeyTap: @unchecked Sendable {
             s.held = nil
             s.generation += 1
             generation = s.generation
-            (s.armed, s.swap) = (nil, nil)
+            s.armed = nil
+            if typed.isEmpty || target != s.swap?.pid { s.swap = nil } else {
+                s.swap?.old += typed
+                s.swap?.new += typed
+            }
             if decision == .pass, let armed, Self.typesNext(armed, typed) { through = (armed.drawing, typed) }
             s.composing = Self.composes(after: s.composing, type: type, keyCode: keyCode, flags: flags)
             if case .accept(let all) = decision, let armed {
@@ -259,13 +302,7 @@ class KeyTap: @unchecked Sendable {
                 suggestion = armed.suggestion
                 drawing = armed.drawing
             }
-            if case .accept = decision, let offered {
-                swap = offered
-                // Reads while it lands are on the way to the whole; a Tab pressed twice mustn't reach the app.
-                s.pending = (offered.before, offered.before + offered.new)
-                s.held = (offered.pid, Date() + s.holdFor)
-            }
-            if plan == nil, swap == nil { s.pending = nil }
+            if plan == nil { s.pending = nil }
             return decision
         }
         if let refused {
@@ -277,14 +314,6 @@ class KeyTap: @unchecked Sendable {
             onAccept?(plan.added, plan.strokes?.count ?? plan.added, plan.words, suggestion, plan.strokes == nil ? plan.text : nil, drawing)
             onTaught?(whole ? .shiftTab : .tab)
         }
-        // Nothing is typed unless the host shows exactly the old text selected, so a fix can't take any other.
-        if let swap {
-            if select(swap) {
-                state.withLock { $0.typed += swap.new.count }  // The writer's choice, as a Tab's words are. Not before: a paste would pass as typed.
-                onFixed?(swap.before + swap.new)
-                Inserter.insert(swap.new, post: post)
-            } else { state.withLock { $0.pending = nil } }
-        }
         if decision == .reenable { reenable() }
         if case .dismiss(let swallow) = decision {
             onDismiss?()
@@ -293,12 +322,12 @@ class KeyTap: @unchecked Sendable {
         if held { return true }
         if let through { onTypedThrough?(through.drawing, through.text, generation) }
         // A held key's repeats aren't typing: they would count as keys and, 30 a second, as the user's speed.
-        if plan == nil, swap == nil, Self.types(type, event, flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+        if plan == nil, Self.types(type, event, flags), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
             state.withLock { $0.typed += 1 }
             onTyped?()
         }
         onInput?(generation)
-        return plan != nil || swap != nil || decision == .dismiss(swallow: true)
+        return plan != nil || decision == .dismiss(swallow: true)
     }
 
     /// Takes the tap now if it can, and from then on keeps to the permission: up when it's given, down when it goes, whichever

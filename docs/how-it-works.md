@@ -76,16 +76,18 @@ Every number is from a replay of real typing, scored by exact match, on an M5. H
 - **Prefill batches of 128:** cancel went to 227 ms. 8 and 16 were noisy and no better than 32.
 - **Keeping 1400 tokens of context:** 900 saves about 50 MB, and the longest prompt seen was 614.
 
-**Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it. A beam that fixes sloppy typing is a trial: next section.
+**Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it. The beam that fixes sloppy typing is the next section.
 
-## Fixing sloppy typing: a trial, in one app
+## Fix Typos As You Type (a beta, off by default)
 
-Off, with no sign of it, unless `defaults write app.halftype.Halftype fixIn <bundle id>` names an app. The menu then has Fix Typing in that app, to switch it. How well it reads and what it costs: [bench/garble](../bench/garble/README.md).
+Types over your slips a word or two behind you. How well it reads and what it costs: [bench/garble](../bench/garble/README.md).
 
-- **Reading along.** Each new read of the field also asks `Fixer` what the line typed so far was meant as. It works a step (about one batch) at a time on the engine's queue, so a suggestion waits for one step at most, and goes on from where it was when a key is added or a few are taken back. Reading a whole line only at a pause took 2 to 3 s for 55 characters and up to 19 s for a long one.
-- **What it reads** (`Fix.open`): the caret's line, only what was typed since the field was focused, a paste, the last fix, or an Esc on one. English keys only; nothing under a Korean source.
-- **The offer.** After 0.5 s with no key, if words differ by more than case and punctuation, and not only the word at the caret, a card shows the fixed words under the line, in the suggestion's place: one Tab, one meaning. Typing on drops it, Esc drops it for good.
-- **The swap.** Tab selects the text from the first wrong letter to the caret through Accessibility, waits until the host shows exactly that text selected, and types the fixed text over it. Not confirmed: the caret goes back and nothing is typed. This is the one place the tap's thread asks the host anything, as the keys behind the Tab must wait until it's done.
+- **Reading along.** After each read of the field `Fixer` is asked what the line typed so far was meant as, one read at a time. It works a step (about one batch) at a time on the engine's queue, so a suggestion waits for one step at most, and goes on from where it was as keys are added or a few taken back.
+- **When a word has settled** (`Fixer.settled`): one whole word has followed it, and the readings still in the running agree on it with 90% of the probability. Six words on, it's settled whatever they say. So a clear slip is put right after the next word and a doubtful one waits. What has settled becomes context, and the search carries on after it with what it already knows.
+- **At a pause (0.5 s) or a Return** the last words are taken as best read, since nothing more is coming; a half-typed last word isn't. The Return goes to the app after the fix, so a message is sent as fixed.
+- **The swap** (`KeyTap.swapIn`) runs inside the key tap's callback, set off by a key event of our own (`nudge`) that takes its turn among the user's. What's posted there goes ahead of every key waiting behind it, so typing on can't land in the middle. It waits for the caret to be where the text ends, selects from the first wrong letter to the caret through Accessibility, waits until the host shows exactly that text selected, and types over it, with the keys since put back as they were. Not confirmed: the caret goes back and nothing is typed. Two such refusals and that field is left alone.
+- **What it leaves alone:** what was in the field at focus, pastes, case and punctuation, Korean input, code editors and terminals (`App.codeApps`), and any field but a text area (a search box or an address bar holds names, not sentences).
+- **Going back is how it learns** (`Done`). Undo a fix or retype a word that had settled, and what you put there is yours: never touched again in that field. If the fix had taken away just that word, or the Mac's dictionary hasn't got it, it's kept in Your Words: never changed again anywhere, and named to the model at the start of its context, which also helps it read the word when garbled. Replacing a word by one unlike it is a change of mind and teaches nothing.
 - **Not Qwen 3.5:** its recurrent state doesn't batch over readings.
 
 ## How to get these numbers yourself

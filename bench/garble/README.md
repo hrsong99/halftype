@@ -1,6 +1,6 @@
 # Can Halftype's models undo very sloppy typing?
 
-Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. In the app as a trial, off by default (docs/how-it-works.md). All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last two sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
+Mostly. One person typing their own words as loosely as they liked: 44% of words wrong comes back 2.4% wrong (Mac autocorrect: 26%). In simulation 62% comes back 1.7%. Gemma 4 E2B, a fraction of a second behind the keys. Fixed for good a word or two behind you, as the app does it, 4% of real typing is left wrong. In the app as a beta, off by default (docs/how-it-works.md). All numbers: [results/2026-12-19.md](results/2026-12-19.md); its last three sections have the prices and search used now, and the figures under "What it says" are from before them unless it says so.
 
 ## How it works
 
@@ -27,7 +27,7 @@ Type your own words with the reading live underneath, then correct what it got w
     bench/garble/run.sh test                          # the three models; about 5 minutes a level with all 150 sentences
     bench/garble/run.sh dev <model.gguf> -- n=10 levels=fast,sloppy show=5
 
-`RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `times=no`, and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
+`RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `times=no`, `sure=0.9 least=1` (fix each word for good, as the app does), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
 
 | Level | Between letters | Each press strays by (SD) | Slips per letter |
 |---|---|---|---|
@@ -55,7 +55,7 @@ Neither had a better engine. Their shared advice, to set the prices from real ty
 - **A second look, with the typed line in the prompt: tested, dropped.** The model copies the garble (32% wrong in the loosest round, against 10%).
 - **Fine-tune a model to rewrite the line:** one adapter per model, free to reword, loses key times, and learns from guessed slips. Not tested.
 - **A word list and edit distance, then rerank:** fails on names and on spaces in the wrong place. Not tested.
-- **How a fix reaches the screen, undecided:** at a pause, shown under the caret, Tab takes it (Astra); or by itself one word behind, Backspace undoes it (Fable). Either needs a safe way to replace text in other apps, not yet tried.
+- **How a fix reaches the screen:** at a pause, shown under the caret, Tab takes it (Astra), tried first; or by itself one word behind (Fable), which is what the app does, as a Tab after every pause was in the way.
 
 ## Trust
 
@@ -66,7 +66,7 @@ Neither had a better engine. Their shared advice, to set the prices from real ty
 - 481 words: 2.5% is 12 words, so differences of a point or two mean nothing. One run each.
 - Scoring ignores case and punctuation. Taskmaster is public, so the models may have seen it.
 - Which keys share a read depends on the machine's speed, so accuracy does too, slightly.
-- Not measured: power, memory, or sharing the GPU with suggestions.
+- Not measured: power.
 
 ## Korean 2-set
 

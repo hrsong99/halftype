@@ -51,28 +51,30 @@ enum AX {
         var r = CFRange(location: 0, length: length)
         return get(e, "AXStringForRange", AXValueCreate(.cfRange, &r)!) as? String
     }
+    /// What came of selecting what a fix replaces. `late`: the caret isn't where the text ends, so nothing was asked of the host.
+    enum Selected { case yes, no, late }
     /// Selects `text`, which ends at the caret and starts at `at` in the host's own offsets, and waits until the host shows exactly that
-    /// selected: Chromium says yes to the request before its page has acted on it. Asked first where the caret is, so a host too busy to answer
-    /// is never sent a selection. If it isn't confirmed, the caret goes back, even after a request that timed out: the host may still act on it,
-    /// and the next key would replace the line. A host that hangs holds the tap for under a second; the system turns one off that takes too long.
-    static func select(_ e: AXUIElement, at: Int, _ text: String) -> Bool {
-        let end = at + text.utf16.count, deadline = Date() + 0.2
+    /// selected: Chromium says yes to the request before its page has acted on it. First it waits for the caret to be where the text ends, as the
+    /// last key may still be landing; that also means a host too busy to answer is never sent a selection. If it isn't confirmed, the caret goes
+    /// back, even after a request that timed out: the host may still act on it, and the next key would replace the line. A host that hangs holds
+    /// the tap for under a second; the system turns one off that takes too long.
+    static func select(_ e: AXUIElement, at: Int, _ text: String) -> Selected {
+        let end = at + text.utf16.count
         func selection() -> CFRange? { range(get(e, "AXSelectedTextRange")) }
         func set(_ location: Int, _ length: Int) -> Bool {
             var r = CFRange(location: location, length: length)
             return own(e) { AXUIElementSetAttributeValue(e, "AXSelectedTextRange" as CFString, AXValueCreate(.cfRange, &r)!) == .success }
         }
-        guard let caret = selection(), caret.location == end, caret.length == 0 else { return false }
-        if set(at, end - at) {
-            repeat {
-                if let now = get(e, "AXSelectedText") as? String, now.replacingOccurrences(of: "\u{00A0}", with: " ") == text { return true }
-                usleep(4000)
-            } while Date() < deadline
+        func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool {
+            let until = Date() + seconds
+            while !ready() { if Date() >= until { return false }; usleep(4000) }
+            return true
         }
-        guard set(end, 0) else { return false }  // Queued all the same, and a host that doesn't answer can't confirm it.
-        let back = Date() + 0.2
-        while selection()?.length != 0, Date() < back { usleep(4000) }
-        return false
+        guard wait(0.05, { selection().map { $0.location == end && $0.length == 0 } ?? false }) else { return .late }
+        if set(at, end - at), wait(0.2, { (get(e, "AXSelectedText") as? String)?.replacingOccurrences(of: "\u{00A0}", with: " ") == text }) { return .yes }
+        // Queued all the same, and a host that doesn't answer can't confirm it.
+        if set(end, 0) { _ = wait(0.2) { selection()?.length == 0 } }
+        return .no
     }
     static func bounds(_ e: AXUIElement, location: Int, length: Int) -> CGRect? {
         var r = CFRange(location: location, length: length)

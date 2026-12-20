@@ -266,25 +266,11 @@ class GhostPanel: NSPanel {
     /// The ⌃⌥ card, which follows this panel's ghost. Main thread.
     private(set) lazy var peekWatch = PeekWatch()
 
-    /// The fixed line, in the ghost's place: one of them at a time. Every hide of the ghost hides it. Main thread.
-    private lazy var fixCard = FixPanel()
-    private var fixing = false
-    func show(_ fix: Fix, caret: CGRect, field: CGRect) -> Bool {
-        hideGhost()
-        fixing = fixCard.place(fix, caret: caret, field: field)
-        return fixing
-    }
-    private func hideFix() {
-        if fixing { fixCard.clear() }
-        fixing = false
-    }
-
     /// What it drew, which is all Tab may offer: a narrow field clips. Nil if nothing is on the screen that the user can see. Main thread.
     func show(_ spec: GhostSpec) -> String? {
         guard let primary = NSScreen.screens.first, let layout = GhostLayout.make(spec),
               NSScreen.screens.contains(where: { $0.frame.contains(GhostLayout.appKitRect(spec.caret, primaryHeight: primary.frame.height).origin) })
         else { hideGhost(); return nil }
-        hideFix()
         view.layout = layout
         caret = spec.caret
         drawing += 1
@@ -302,7 +288,6 @@ class GhostPanel: NSPanel {
         orderOut(nil)
         view.layout = nil
         peekWatch.hide()
-        hideFix()
     }
 
     private lazy var shine = GlintPanel()
