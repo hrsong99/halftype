@@ -12,7 +12,8 @@ import llama
 var opt: [String: String] = [:]
 for a in CommandLine.arguments.dropFirst(3) { let p = a.split(separator: "=", maxSplits: 1); opt[String(p[0])] = String(p[1]) }
 func number(_ k: String, _ d: Float) -> Float { opt[k].map { Float($0)! } ?? d }
-typealias Key = Fixer.Key
+/// A key as pressed. The reader gets only the letters, as the app does; the times are for how far behind it runs.
+struct Key { var char: UInt8, ms: Float }
 func lower(_ c: UInt8) -> UInt8 { Fixer.lower(c) }
 
 // MARK: Garbling
@@ -23,26 +24,19 @@ struct Random { var s: UInt64
     mutating func gauss() -> Float { sqrt(-2 * log(max(unit(), 1e-9))) * cos(2 * .pi * unit()) }
 }
 /// `gap`: ms between letters. `jitter`: how far, in ms, each press strays from its time, which is what swaps letters.
-/// `slip`: chance per letter of a neighbour's key (about 1 in 9 of them two keys away), a missed key or a brushed extra one. `chord`: a word's letters at once, in no order.
-struct Level { var name: String, gap: Float, jitter: Float, slip: Float, chord = false }
+/// `slip`: chance per letter of a neighbour's key (about 1 in 9 of them two keys away), a missed key or a brushed extra one.
+struct Level { var name: String, gap: Float, jitter: Float, slip: Float }
 let levels = [Level(name: "clean", gap: 100, jitter: 0, slip: 0),
               Level(name: "fast", gap: 100, jitter: 35, slip: 0.03),
               Level(name: "sloppy", gap: 80, jitter: 40, slip: 0.06),
-              Level(name: "wild", gap: 60, jitter: 45, slip: 0.10),
-              Level(name: "chord", gap: 0, jitter: 0, slip: 0, chord: true),
-              Level(name: "chord+slips", gap: 0, jitter: 0, slip: 0.03, chord: true)]
+              Level(name: "wild", gap: 60, jitter: 45, slip: 0.10)]
 
 /// The keys, and for each word how many keys had been pressed once it and its space were.
 func garble(_ text: String, _ level: Level, _ r: inout Random) -> (keys: [Key], ends: [Int]) {
-    var keys: [(Key, word: Int)] = [], t: Float = 0, word = 0, inChord = Set<UInt8>()
+    var keys: [(Key, word: Int)] = [], t: Float = 0, word = 0
     for c in text.utf8.map(lower) {
-        var at = t + level.jitter * r.gauss()
-        if level.chord {
-            if c == 32 { t += 150; at = t; t += 100; inChord = [] } else {
-                at = t + 40 * r.unit()
-                if !inChord.insert(c).inserted { continue }  // a key can't go down twice at once
-            }
-        } else { t += level.gap }
+        let at = t + level.jitter * r.gauss()
+        t += level.gap
         defer { if c == 32 { word += 1 } }
         let dice = r.unit()
         if dice < level.slip * 0.3 { continue }
@@ -65,8 +59,8 @@ modelParams.n_gpu_layers = -1
 let model = llama_model_load_from_file(fileArg, modelParams)!
 var fixer: Fixer! = Fixer(model: model, sequences: Int32(number("seqs", 128)), batch: UInt32(number("ubatch", 512)))
 guard fixer != nil else { fatalError("this model can't: its state doesn't batch") }
-for (name, at) in [("near", \Fixer.Price.near), ("far", \.far), ("miss", \.miss), ("repeated", \.repeated), ("apostrophe", \.apostrophe), ("extra", \.extra), ("brushed", \.brushed),
-                   ("late", \.late), ("tau", \.tau), ("shift", \.shift), ("budget", \.perToken)] as [(String, WritableKeyPath<Fixer.Price, Float>)] { fixer.price[keyPath: at] = number(name, fixer.price[keyPath: at]) }
+for (name, at) in [("near", \Fixer.Price.near), ("far", \.far), ("miss", \.miss), ("repeated", \.repeated), ("apostrophe", \.apostrophe), ("extra", \.extra),
+                   ("late", \.late), ("place", \.place), ("shift", \.shift), ("budget", \.perToken)] as [(String, WritableKeyPath<Fixer.Price, Float>)] { fixer.price[keyPath: at] = number(name, fixer.price[keyPath: at]) }
 fixer.beam = Int(number("beam", Float(fixer.beam)))
 fixer.margin = number("margin", fixer.margin)
 fixer.window = Int(number("window", Float(fixer.window)))
@@ -116,7 +110,7 @@ struct Typed: Codable {
 if CommandLine.arguments[2] == "serve" {
     while let line = readLine() {
         let typed = try JSONDecoder().decode(Typed.self, from: Data(line.utf8))
-        print(String(decoding: try JSONEncoder().encode(["text": fixer.read(typed.pressed, after: typed.context + "\n")!]), as: UTF8.self))
+        print(String(decoding: try JSONEncoder().encode(["text": fixer.read(typed.pressed.map(\.char), after: typed.context + "\n")!]), as: UTF8.self))
         fflush(stdout)
     }
     fixer = nil
@@ -146,8 +140,6 @@ for level in real.isEmpty ? levels : rounds where wanted?.contains(level.name) ?
         _ = fixer.read([], after: before)  // The line before is read before the first key.
         var now: [Int: String] = [:], fixed = "", free = keys.first?.ms ?? 0, lag: [Float] = []
         // Against the keys' own clock: while one read runs more keys come, and the next read takes them all.
-        // times=no: as if only the typed text were known, so every place out of order costs the same and any repeat may be a burst's.
-        let read = opt["times"] == "no" ? keys.indices.map { Key(char: keys[$0].char, ms: Float($0) * number("gap", 60)) } : keys
         var k = 0, from = 0, done = ""
         while k < keys.count {
             free = max(free, keys[k].ms)
@@ -155,7 +147,7 @@ for level in real.isEmpty ? levels : rounds where wanted?.contains(level.name) ?
             while to < keys.count, keys[to].ms <= free { to += 1 }
             let t = DispatchTime.now().uptimeNanoseconds
             if opt["cold"] == "yes" { to = keys.count }
-            let text = done + fixer.read(Array(read[from..<to]), after: before)!
+            let text = done + fixer.read(keys[from..<to].map(\.char), after: before)!
             decodes += fixer.decodes; decoded += fixer.decoded; fixed = text
             ms.append(Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6)
             free += Float(ms.last!)

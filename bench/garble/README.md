@@ -9,7 +9,7 @@ The app already forces a suggestion to fit the half-typed word (`Constraint`). T
     log P(text | what came before) - the price of explaining the keys
 
 - **P(text)** is the Halftype model's own, token by token. No word list.
-- **The price** is per letter, in nats: the right key 0, a neighbour's 4, one two keys away 7, a missing key 5, an extra key 4 (3 beside another pressed within 50 ms), a key out of order 0.7 plus 1 per 40 ms it is late. The space is a key like any other, so `th ecat` needs no special case, and neither do chords. Set by hand, checked on `dev.tsv`, one set for every level.
+- **The price** is per letter, in nats: the right key 0, a neighbour's 4, one two keys away 7, a missing key 5, an extra key 4, a key out of order 0.7 plus 1.5 for each place it is late. The space is a key like any other, so `th ecat` needs no special case. Set by hand, checked on `dev.tsv`, one set for every level.
 - **The search** keeps the 8 best texts for each number of keys explained, so scores compare like with like. A token that jumps further at a better score rules out the half-words it passes, never the other way round: half-words used to rule out the whole word ("i fdinally" never got to try "finally"). Each text is one llama.cpp sequence, and all of them go through the model in one batch. When keys come faster than it reads, the next read takes all that came.
 
 The idea is Naimer Keyboard's (CREDITS.md). Its licence is noncommercial, so this was written from its docs: no code and no tables from it.
@@ -27,7 +27,7 @@ Type your own words with the reading live underneath, then correct what it got w
     bench/garble/run.sh test                          # the three models; about 5 minutes a level with all 150 sentences
     bench/garble/run.sh dev <model.gguf> -- n=10 levels=fast,sloppy show=5
 
-`RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `times=no`, `sure=0.9 least=1` (fix each word for good, as the app does), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
+`RUN_PREFIX` takes the one-model-at-a-time lock. Options: `n`, `levels`, `show` (lines it got wrong), `ask=yes` (also ask the model outright, with five examples), `context=no`, `sure=0.9 least=1` (fix each word for good, as the app does), `words=a,b` (the writer's own words), and any price. Text is Taskmaster-1 (fetched, never committed) and `odd.tsv` (invented: names, slang, jargon).
 
 | Level | Between letters | Each press strays by (SD) | Slips per letter |
 |---|---|---|---|
@@ -35,7 +35,6 @@ Type your own words with the reading live underneath, then correct what it got w
 | fast | 100 ms, 120 wpm | 35 ms | 3% |
 | sloppy | 80 ms, 150 wpm | 40 ms | 6% |
 | wild | 60 ms, 200 wpm | 45 ms | 10% |
-| chord+slips | a word's letters within 40 ms, in no order | | 3% |
 
 ## What it says
 
@@ -43,7 +42,7 @@ Type your own words with the reading live underneath, then correct what it got w
 - **Wait before changing text.** At sloppy 5.6% of words are wrong at their space and 2.5% by the line's end: later words settle earlier ones.
 - **Names and slang are the weak spot:** 6.1% wrong at fast on `odd.tsv`, 9.9% before the typed reading was kept. Clean typing is changed in 0.6% of words, mostly the writer's own typos, and in none on `odd.tsv`.
 - **What came before helps:** at wild, 12.5% wrong with the two lines before, 18.9% without.
-- **Key times aren't needed:** one even gap of 60 ms does as well on real typing (18 words wrong of 577, 19 with the real times), so the app reads the field's text and logs no keys. A gap of 20 ms did worse (25). Chords do need real times (19.8% against 5.0%).
+- **Key times aren't needed:** the order of the keys does as well on real typing (18 words wrong of 577, 19 with the real times), so the app reads the field's text and logs no keys. Times were taken out of the decoder on 20 December, with the same readings; a word's letters pressed all at once (the chord rows in `results/`) did need them, and nobody types so.
 - **Gemma and Kanana are close. Qwen 3.5 0.8B is less accurate and slower:** its recurrent state doesn't batch in llama.cpp (p95 lag 1 s at fast).
 
 ## Ideas weighed (19 December 2026, two advisors asked cold: GPT-6.3 Astra and Claude Fable 5.2)

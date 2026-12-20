@@ -90,15 +90,14 @@ public final class Engine: @unchecked Sendable {
     /// where it got to, and so it does once a settled start has become the end of `context`. A newer call ends this one and says nothing for it.
     public func fix(_ typed: String, after context: String, onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
         let id = latestFix.add(1, ordering: .sequentiallyConsistent).newValue
-        // One even gap stands in for the keys' own times, which the field doesn't have: as accurate on real typing (bench/garble).
-        let keys = typed.utf8.enumerated().map { Fixer.Key(char: $1, ms: Float($0) * 60) }
-        guard keys.allSatisfy({ (32..<127).contains($0.char) }) else { return onResult(nil) }
+        let keys = Array(typed.utf8)
+        guard keys.allSatisfy({ (32..<127).contains($0) }) else { return onResult(nil) }
         queue.async { [self] in stepFix(id, keys, context, onResult) }
     }
 
     public func cancelFix() { latestFix.add(1, ordering: .sequentiallyConsistent) }
 
-    private func stepFix(_ id: Int, _ keys: [Fixer.Key], _ context: String, _ onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
+    private func stepFix(_ id: Int, _ keys: [UInt8], _ context: String, _ onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
         guard latestFix.load(ordering: .sequentiallyConsistent) == id, !closed.load(ordering: .sequentiallyConsistent) else { return }
         // A suggestion loads the model, and reports if it can't.
         guard fixes, let model else { return onResult(nil) }
@@ -110,7 +109,7 @@ public final class Engine: @unchecked Sendable {
         do {
             guard try fixer.advance(keys, after: context) != nil else { return queue.async { [self] in stepFix(id, keys, context, onResult) } }
             // A space or a full stop ends the last word; after anything else there may be more of it.
-            let whole = keys.last.map { !Fixer.isLetter(Fixer.lower($0.char)) && !(48...57).contains($0.char) && $0.char != 39 } ?? false
+            let whole = keys.last.map { !Fixer.isLetter(Fixer.lower($0)) && !(48...57).contains($0) && $0 != 39 } ?? false
             func reading(_ end: (text: String, keys: Int)?) -> Fix.Reading? { end.map { Fix.Reading(text: $0.text, keys: $0.keys) } }
             onResult(Fix.Answer(settled: reading(fixer.settled(whole: whole)), ending: reading(fixer.ending(whole: whole))))
         } catch { onResult(nil) }

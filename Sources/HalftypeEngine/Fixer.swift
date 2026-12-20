@@ -6,19 +6,16 @@ import llama
 /// key, at a price for a neighbour's key, a late key, a missing key or an extra one. How well it does: bench/garble, which runs this file.
 /// Not thread safe. Nothing here is from Naimer Keyboard's code or tables (CREDITS.md).
 final class Fixer {
-    struct Key: Equatable { var char: UInt8, ms: Float }
-
     /// In nats, set by hand and checked in bench/garble. One set for every level of garbling.
     struct Price {
         var near: Float = 4          // the key beside the right one
         var far: Float = 7           // a key two away from it
         var miss: Float = 5          // no key for a letter
-        var repeated: Float = 0.7    // no second press of a letter already in this burst
+        var repeated: Float = 0.7    // no second press of a double letter
         var apostrophe: Float = 1.5
         var extra: Float = 4         // a key that stands for nothing
-        var brushed: Float = 3       // the same, beside or equal to a key pressed at almost the same time
-        var late: Float = 0.7        // a key out of order, plus a nat per `tau` ms it is late by
-        var tau: Float = 40
+        var late: Float = 0.7        // a key out of order
+        var place: Float = 1.5       // for each place it is late by
         var shift: Float = 1         // the right letter in the other case
         var perToken: Float = 9.5    // the most one token may pay
     }
@@ -27,7 +24,6 @@ final class Fixer {
     var window = 12, slack = 8
     /// A word is settled once `least` whole words have followed it and readings with `share` of the probability agree on it, or once `most` have.
     var share: Float = 0.9, least = 1, most = 6
-    private static let burst: Float = 60
 
     private let ctx: OpaquePointer, store: Store, vocab: OpaquePointer, count: Int
     private let pieces: [[UInt8]], tree: [Node]
@@ -177,10 +173,8 @@ final class Fixer {
     /// One step, about one batch through the model, towards the line these keys were meant as: that line once it's read, or nil with more to
     /// do. Keys added since the last call, or a few taken back, go on from where it got to, and so does the rest of the line once what was
     /// settled has become the end of the context. After any other context it starts afresh.
-    func advance(_ keys: [Key], after context: String) throws -> String? {
+    func advance(_ keys: [UInt8], after context: String) throws -> String? {
         do {
-            // Times count from the line's first key, so they hold when the line starts later.
-            let keys = keys.map { Key(char: $0.char, ms: $0.ms - keys[0].ms) }
             if let was = root, was.context != context, let end = taken.first(where: { Self.plain((was.context + $0.text).utf8) == Self.plain(context.utf8) }), last?.start(after: end) == true {
                 root = (context, nil)
             }
@@ -207,7 +201,7 @@ final class Fixer {
     }
 
     /// Every step at once, for the bench and tests.
-    func read(_ keys: [Key], after context: String) -> String? {
+    func read(_ keys: [UInt8], after context: String) -> String? {
         (decodes, decoded) = (0, 0)
         while true {
             do { if let text = try advance(keys, after: context) { return text } } catch { return nil }
@@ -258,7 +252,7 @@ final class Fixer {
     private final class Search {
         unowned let fixer: Fixer
         let price: Price, window: Int, slack: Int
-        var keys: [Key] = []
+        var keys: [UInt8] = []
         /// Readings by how many keys they explain, so each bucket's scores compare like with like.
         var buckets: [[Reading]]
         init(_ fixer: Fixer, _ root: Line) {
@@ -266,7 +260,7 @@ final class Fixer {
             buckets = [[Reading(text: [], score: 0, price: 0, used: Used(), token: -1, parent: nil, line: root)]]
         }
 
-        func lateness(_ k: Int, by top: Int) -> Float { k > top ? 0 : min(price.late + (keys[top].ms - keys[k].ms) / price.tau, price.extra) }
+        func lateness(_ k: Int, by top: Int) -> Float { k > top ? 0 : min(price.late + Float(top - k) * price.place, price.extra) }
         /// Passing over keys costs what their lateness will, at once, so no reading looks cheap by putting keys off.
         func jump(_ u: Used, to k: Int) -> Float {
             let top = u.top
@@ -275,22 +269,10 @@ final class Fixer {
             for p in u.j..<k where !u.has(p) { sum += lateness(p, by: k) - lateness(p, by: top); if sum > price.perToken { break } }
             return sum
         }
-        func drop(_ u: Used) -> Float {
-            let k = u.j, c = Int(Fixer.lower(keys[k].char))
-            var brushed = false
-            for o in [k - 1, k + 1] where o >= 0 && o < keys.count && abs(keys[o].ms - keys[k].ms) < 50 {
-                let other = Int(Fixer.lower(keys[o].char))
-                if Fixer.near[c][other] || other == c { brushed = true }
-            }
-            return max(0, (brushed ? price.brushed : price.extra) - lateness(k, by: u.top))
-        }
+        func drop(_ u: Used) -> Float { max(0, price.extra - lateness(u.j, by: u.top)) }
         func missing(_ c: UInt8, _ u: Used) -> Float {
             if c == 39 { return price.apostrophe }
-            let top = u.top
-            if top >= 0, Fixer.isLetter(c) {
-                for k in stride(from: top, through: max(0, top - 10), by: -1) where Fixer.lower(keys[k].char) == c && u.has(k) && keys[top].ms - keys[k].ms < Fixer.burst { return price.repeated }
-            }
-            return price.miss
+            return u.top >= 0 && Fixer.isLetter(c) && Fixer.lower(keys[u.top]) == c ? price.repeated : price.miss
         }
         func step(_ ways: [Way], _ char: UInt8) -> [Way] {
             let c = Fixer.lower(char)
@@ -305,7 +287,7 @@ final class Fixer {
                 var k = w.used.j
                 while k < min(keys.count, w.used.j + window) {
                     defer { k += 1 }
-                    let pressed = keys[k].char, typed = Fixer.lower(pressed)
+                    let pressed = keys[k], typed = Fixer.lower(pressed)
                     guard typed == c || Fixer.far[Int(typed)][Int(c)], !w.used.has(k) else { continue }
                     let slip = typed == c ? (pressed == char ? 0 : price.shift) : Fixer.near[Int(typed)][Int(c)] ? price.near : price.far
                     add(w.used.using(k), w.cost + slip + jump(w.used, to: k))
@@ -336,7 +318,7 @@ final class Fixer {
         private var at = 0, held = 0
 
         /// Takes the line as it now stands. False if more was taken back than is still held.
-        func take(_ new: [Key]) -> Bool {
+        func take(_ new: [UInt8]) -> Bool {
             let same = zip(keys, new).prefix { $0 == $1 }.count
             guard same < keys.count || same < new.count else { return true }
             let from = max(0, same - window)
@@ -369,9 +351,7 @@ final class Fixer {
             }
             let left = buckets[n...].map { $0.compactMap(rest) }
             guard left.last?.isEmpty == false else { return false }
-            let first = keys.count > n ? keys[n].ms : 0
-            keys = keys[n...].map { Key(char: $0.char, ms: $0.ms - first) }
-            (buckets, at, held) = (left, max(0, at - n), max(0, held - n))
+            (keys, buckets, at, held) = (Array(keys[n...]), left, max(0, at - n), max(0, held - n))
             return true
         }
 
@@ -397,20 +377,20 @@ final class Fixer {
                 for r in fresh { r.line = try Line(fixer.store, after: r.parent, length: r.parent!.length + 1); r.parent = nil }
                 try fixer.decode(fresh.map { ($0.token, $0.line!) })
             }
-            for (used, group) in Dictionary(grouping: buckets[c], by: \.used) {
-                let arcs = self.arcs(used)
-                for r in group {
-                    let line = r.line!
-                    for a in arcs where r.seen == 0 || a.used.top >= r.seen {
-                        let score = r.score + (line.logits[Int(a.token)] - line.logZ) - a.cost, to = a.used.count
-                        guard score > floor[to] || r.price + a.cost == 0 else { continue }
-                        floor[to] = max(floor[to], score - margin)
-                        let piece = fixer.pieces[Int(a.token)], ended = piece.first == 32 && r.used.mask == 0 && !r.text.isEmpty
-                        buckets[to].append(Reading(text: r.text + piece, score: score, price: r.price + a.cost, used: a.used, token: a.token,
-                                                   ends: ended ? r.ends + [(r.text.count, r.used.j, r.price)] : r.ends, parent: line))
-                    }
-                    r.seen = n
+            // Best first, never in a dictionary's order: that changes from launch to launch, and with it the batch and the model's rounding.
+            var known: [Used: [Arc]] = [:]
+            for r in buckets[c] {
+                let line = r.line!, arcs = known[r.used] ?? self.arcs(r.used)
+                known[r.used] = arcs
+                for a in arcs where r.seen == 0 || a.used.top >= r.seen {
+                    let score = r.score + (line.logits[Int(a.token)] - line.logZ) - a.cost, to = a.used.count
+                    guard score > floor[to] || r.price + a.cost == 0 else { continue }
+                    floor[to] = max(floor[to], score - margin)
+                    let piece = fixer.pieces[Int(a.token)], ended = piece.first == 32 && r.used.mask == 0 && !r.text.isEmpty
+                    buckets[to].append(Reading(text: r.text + piece, score: score, price: r.price + a.cost, used: a.used, token: a.token,
+                                               ends: ended ? r.ends + [(r.text.count, r.used.j, r.price)] : r.ends, parent: line))
                 }
+                r.seen = n
             }
             release(before: min(c + 1, n - window - slack))  // Out of any later key's reach.
             at = c + 1

@@ -244,7 +244,7 @@ class KeyTap: @unchecked Sendable {
     }
 
     /// Puts the armed fix in, on this thread: nothing is typed unless the host shows exactly the old text selected, so it can't take any other.
-    /// shortcut: a host that stalls holds every key on the Mac for up to half a second, once; the watcher then stops fixing in that field.
+    /// shortcut: a host that stalls holds every key on the Mac for up to half a second; after the second time the watcher stops fixing in that field.
     private func swapIn(_ post: (CGEvent) -> Void) {
         guard let swap = state.withLock({ s in defer { s.swap = nil }; return s.swap }) else { return }
         let selected = select(swap)

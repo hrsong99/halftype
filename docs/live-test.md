@@ -101,6 +101,15 @@ W8. Models: Delete on a model you have and aren't using.
 23. Quit Halftype from the menu. Then in Terminal, the command from step C with `"ego lite"` in place of `"Finder"`.
     **No crash report, and `false`: the switch Halftype turned on in ego lite is back off.**
 
+## Fix Typos As You Type: about 2 minutes
+Turn it on under Suggestions. In T3, then in Notes or Mail (`docs/live-swap` covers web editors, with a stand-in for the model):
+F1. Type `i thikn teh meetign is tomorow so lets` at full speed.
+    **Each slip is put right a word or two behind you, no letter is lost, and the caret stays where you type. A ghost still comes when you pause, and Tab takes it.**
+F2. Type an unusual name the app changes, and undo it or type it again; then use the name in a new message.
+    **It stays this time, and it's listed in Your Words.**
+F3. Type `see you tomorow` and press Return at once.
+    **It's sent with `tomorrow`.**
+
 ## Web fonts: about 2 minutes
 Open `docs/live-fonts/page.html` in ego lite and in Safari. In each field, click the end of its text and type a word.
 **The ghost is in the field's style (monospaced next to Menlo or Courier), the same size, on the same baseline, and a wrapped ghost's second line sits on the field's own line spacing.** The README there has what it looked like on 2026-11-11.

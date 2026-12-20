@@ -193,19 +193,9 @@ public struct Done: Equatable, Sendable {
         }
     }
 
-    /// A third of the letters apart at most, or one.
+    /// A third of the letters apart at most, or one. Two swapped are one.
     private static func near(_ a: String, _ b: String) -> Bool {
-        let a = Array(a), b = Array(b)
-        var row = Array(0...b.count)
-        for i in 0..<a.count {
-            var diagonal = row[0]
-            row[0] = i + 1
-            for j in 0..<b.count {
-                let up = row[j + 1]
-                row[j + 1] = min(up + 1, row[j] + 1, diagonal + (a[i] == b[j] ? 0 : 1))
-                diagonal = up
-            }
-        }
-        return row[b.count] <= max(1, min(a.count, b.count) / 3)
+        let diff = b.difference(from: a)
+        return max(diff.insertions.count, diff.removals.count) <= max(1, min(a.count, b.count) / 3)
     }
 }
