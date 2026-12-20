@@ -27,7 +27,7 @@ public struct Fix: Equatable, Sendable {
     /// Characters read at most, dropped from the front in steps, as each new start reads the line afresh.
     static let most = 600, step = 300
 
-    /// The part of the caret's line to read: typed since `kept`, the field's start that is done with (`Done`). Keys are ASCII, so it starts after the last character that isn't. The spaces before it are part of it, as a prompt
+    /// The part of the caret's line to read: typed since `kept`, the field's start that is done with (`Done`). Keys are ASCII, so it starts after the last character that isn't, and after the last `isCode`. The spaces before it are part of it, as a prompt
     /// never ends in one. Nil when there's nothing to fix.
     public static func open(_ before: String, kept: String) -> (context: String, typed: String)? {
         let text = Array(before)
@@ -35,6 +35,7 @@ public struct Fix: Equatable, Sendable {
         // Never from the middle of a word.
         if start < text.count, !text[start].isWhitespace { while start > 0, !text[start - 1].isWhitespace { start -= 1 } }
         if let last = text[start...].lastIndex(where: { key($0) == nil }) { start = last + 1 }
+        if let code = text[start...].split(whereSeparator: \.isWhitespace).last(where: { isCode(String($0)) }) { start = code.endIndex }
         if text.count - start > most {
             start += (text.count - start - most + step - 1) / step * step
             while start < text.count, text[start] != " " { start += 1 }
@@ -42,6 +43,17 @@ public struct Fix: Equatable, Sendable {
         while start > 0, text[start - 1] == " " { start -= 1 }
         let typed = String(text[start...].map { key($0)! })
         return typed.contains(where: \.isLetter) ? (String(text[..<start]), typed) : nil
+    }
+
+    /// A mention, an address, a path, markup or code: never read or retyped, as it may be a link by now, or have a menu open that a Return is
+    /// meant for. Nobody's sloppy typing had one by accident (585 words, bench/garble).
+    public static func isCode(_ word: String) -> Bool { core(word).contains { "@#/\\`*_<>{}[]|~:".contains($0) } }
+    /// A number, an amount, a code or a site: a slip in one can't be told from how it should be.
+    private static func isExact(_ word: String) -> Bool { core(word).contains { $0.isNumber || $0 == "." } }
+    private static func core(_ word: String) -> Substring {
+        var word = word[...]
+        while let last = word.last, ".,:;!?)\"'’”".contains(last) { word.removeLast() }
+        return word.drop { "(\"'‘“.".contains($0) }
     }
 
     /// The key that types it: itself, or the straight quote for one the host curled. Nil for a line break and anything not on the keyboard.
@@ -54,12 +66,14 @@ public struct Fix: Equatable, Sendable {
     }
 
     /// The swap that makes the start of `typed`, the end of `before`, say what it was read as. Nil when only case or punctuation differs, which is
-    /// the writer's style, or when it would change one of `mine`, a word they've put back before. Words that don't change keep their spelling.
+    /// the writer's style. Words that don't change keep their spelling, and so do `mine`, the words they've put back before, and any with a number in it.
     public static func make(before: String, typed: String, reading: Reading, mine: Set<String> = []) -> Fix? {
         let part = typed.prefix(reading.keys), rest = typed.count - part.count
-        let runs = align(part.split(separator: " ").map(String.init), reading.text.split(separator: " ").map(String.init))
+        let runs = align(part.split(separator: " ").map(String.init), reading.text.split(separator: " ").map(String.init)).map { run in
+            run.changed && run.was.contains { mine.contains(bare($0)) || isExact($0) } ? (was: run.was, now: run.was, changed: false) : run
+        }
         let changes = runs.filter(\.changed).map { Change(typed: $0.was.joined(separator: " "), fixed: $0.now.joined(separator: " ")) }
-        guard !changes.isEmpty, reading.text.contains(where: \.isLetter), !runs.contains(where: { $0.changed && $0.was.contains { mine.contains(bare($0)) } }) else { return nil }
+        guard !changes.isEmpty, reading.text.contains(where: \.isLetter) else { return nil }
         // The spaces at either end are the writer's.
         let lead = String(part.prefix { $0 == " " }), tail = part.hasSuffix(" ") ? " " : ""
         let typedKeys = Array(part), meant = Array(lead + runs.flatMap { $0.changed ? $0.now : $0.was }.joined(separator: " ") + tail)
@@ -68,6 +82,21 @@ public struct Fix: Equatable, Sendable {
         guard same < typedKeys.count, same < meant.count else { return nil }
         return Fix(old: String(before.suffix(typedKeys.count - same + rest)), new: String(meant[same...]) + before.suffix(rest), changes: changes, rest: rest)
     }
+
+    /// Whether a field that reads `before` shows all that was typed. A key can be past us and not yet in the field, and a fix made without it would
+    /// lose it or put it in the wrong place. `typed`: the last characters typed with nothing else done since. False when it can't be told: too few
+    /// of them, the host changed them, or they repeat, so that one missing wouldn't show.
+    public static func shows(_ before: String, typed: String) -> Bool {
+        func plain(_ text: some StringProtocol) -> [Character] { text.lowercased().map { $0 == "\u{00A0}" ? " " : key($0) ?? $0 } }
+        let typed = plain(typed), end = typed.suffix(8)
+        guard end.count >= 3, plain(before.suffix(8)).suffix(end.count) == end else { return false }
+        return !(1...8).contains { missing in
+            let known = min(end.count, typed.count - missing)
+            return known > 0 && typed.dropLast(missing).suffix(known) == end.suffix(known)
+        }
+    }
+    /// How many of the last characters typed `shows` can use.
+    public static let recent = 16
 
     /// The last `most` characters of `text` or fewer, cut in steps, so the start holds as the text grows and what was read of it can be used again.
     public static func tail(_ text: String, most: Int = 800, step: Int = 400) -> String {

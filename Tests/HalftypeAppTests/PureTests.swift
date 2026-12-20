@@ -1161,6 +1161,67 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         await watcher.settle()
         #expect(text == "so the end is", "\(text)")
     }
+    /// A key past the tap and not in the host yet, while a fix is ready: it must wait, or the key lands on the selected text or before the caret.
+    @Test func aKeyStillOnItsWayIsWaitedFor() async {
+        let (watcher, _) = await fixing(["teh": "the"])
+        defer { watcher.hideNow() }
+        let swaps = Atomic<Int>(0), select = tap.select
+        tap.select = { swaps.add(1, ordering: .relaxed); return select($0) }
+        await type("so teh worl", watcher)
+        for (c, landed) in [("d", false), (" ", true)] {
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!, units = Array(c.utf16)
+            key.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            _ = tap.handle(.keyDown, key, post: insert)
+            if !landed {
+                watcher.redraw()  // A read that comes after the key and before its letter.
+                await watcher.settle()
+                #expect(text == "so teh worl" && swaps.load(ordering: .relaxed) == 0)
+                host.now.withLock { $0.field.before += "d" }
+            } else { insert(key) }
+            watcher.scheduleUpdate()
+            await watcher.settle()
+        }
+        #expect(text == "so the world ")
+    }
+    @Test func nothingFromBeforeAPasteOrAShortcutIsTypedBack() async {
+        let (watcher, _) = await fixing(["teh": "the", "wrold": "world"], pause: 0.02)
+        defer { watcher.hideNow() }
+        func press(_ code: CGKeyCode, _ flags: CGEventFlags) {
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
+            key.flags = flags
+            _ = tap.handle(.keyDown, key, post: insert)
+        }
+        watcher.pause = 10
+        await type("send teh ", watcher)
+        press(9, .maskCommand)
+        host.now.withLock { $0.field.before += "a pasted wrold link" }
+        watcher.scheduleUpdate()
+        await watcher.settle()
+        watcher.pause = 0.02
+        await type(" and teh cat ", watcher)
+        #expect(await soon { text == "send teh a pasted wrold link and the cat " }, "\(text)")
+
+        await put("", watcher)
+        watcher.pause = 10
+        await type("send teh ", watcher)
+        press(11, .maskCommand)  // ⌘B
+        watcher.pause = 0.02
+        await type("cat ", watcher)
+        try? await Task.sleep(for: .milliseconds(60))
+        await watcher.settle()
+        #expect(text == "send teh cat ")
+    }
+    @Test func returnPicksFromAMentionMenuUntouched() async {
+        let (watcher, _) = await fixing(["teh": "the"])
+        defer { watcher.hideNow() }
+        await type("ask teh @jo", watcher)
+        let key = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)!
+        #expect(!tap.handle(.keyDown, key, post: insert) && text == "ask teh @jo")
+        await put("", watcher)
+        watcher.englishKeys.store(false, ordering: .relaxed)
+        await type("ask teh cat ", watcher)
+        #expect(text == "ask teh cat ", "an input method's unfinished text may look like English")
+    }
     @Test func aPauseOrReturnPutsTheLastWordsRight() async {
         let (watcher, _) = await fixing(["teh": "the", "wrold": "world"], pause: 0.02)
         defer { watcher.hideNow() }
@@ -1180,8 +1241,8 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         let asked = Atomic<Int>(0)
         tap.select = { _ in asked.add(1, ordering: .relaxed); return .no }
         let keys = tap.state.withLock { $0.typed }
-        await type("teh cat teh cat teh cat ", watcher)
-        #expect(text == "teh cat teh cat teh cat " && asked.load(ordering: .relaxed) == 2, "twice, and no more")
+        await type("teh cat and teh big dog ", watcher)
+        #expect(text == "teh cat and teh big dog " && asked.load(ordering: .relaxed) == 2, "twice, and no more")
         #expect(tap.state.withLock { $0.pending == nil && $0.typed == keys + 24 }, "nothing typed, so a paste next isn't taken for typing")
         let reads = model.lines.withLock { $0.count }
         await type("teh cat ", watcher)
@@ -1210,10 +1271,10 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         await type("ok then ", watcher)
         #expect(text == "a paste with teh cat in it ok then ")
         await put("", watcher)
-        watcher.koreanInput.store(true, ordering: .relaxed)
+        watcher.englishKeys.store(false, ordering: .relaxed)
         await type("teh cat sat ", watcher)
         #expect(text == "teh cat sat ")
-        watcher.koreanInput.store(false, ordering: .relaxed)
+        watcher.englishKeys.store(true, ordering: .relaxed)
         watcher.fixes.store(false, ordering: .relaxed)
         await put("", watcher)
         let reads = model.lines.withLock { $0.count }

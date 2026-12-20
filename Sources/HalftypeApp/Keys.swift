@@ -78,6 +78,12 @@ class KeyTap: @unchecked Sendable {
         /// Character keys pressed and characters Tab typed, for saved typing's typed-by-keys rule (`Visit.keeps`): not arrows, clicks or
         /// shortcuts, so a paste stays a paste; a Tab's words are the user's choice.
         var typed = 0
+        /// The last characters typed with nothing else done since, not even a Backspace, for `Fix.shows`.
+        var recent = "" { didSet { if recent.count > Fix.recent { recent = String(recent.suffix(Fix.recent)) } } }
+        /// Clicks and shortcuts, any of which may have formatted, pasted or moved something.
+        var strayed = 0
+        /// `pending` is a fix's, whose old text is selected for a moment.
+        var selected = false
         /// The live tap, and the run loop of its thread once that has started.
         var port: CFMachPort?
         var loop: CFRunLoop?
@@ -88,7 +94,9 @@ class KeyTap: @unchecked Sendable {
             if armed.typesKeys && strokes == nil { return nil }
             let to = armed.committed + armed.ghost.composing + next.text
             let rest = String(armed.ghost.remainder.dropFirst(next.text.count))
+            if pending == nil { selected = false }
             pending = (pending?.from ?? armed.before, to)
+            recent += next.text
             self.armed = rest.isEmpty ? nil : Armed(pid: armed.pid, ghost: Ghost(remainder: rest), typesKeys: armed.typesKeys, committed: to, before: to,
                                                          suggestion: armed.suggestion, drawing: armed.drawing)
             if rest.isEmpty { held = (armed.pid, Date() + holdFor) }
@@ -162,6 +170,7 @@ class KeyTap: @unchecked Sendable {
             ($0.armed, $0.swap) = (nil, nil)
             $0.pending = nil
             $0.held = nil
+            $0.recent = ""
         }
     }
 
@@ -191,9 +200,10 @@ class KeyTap: @unchecked Sendable {
         }
     }
 
-    func arm(_ swap: Swap, generation: Int) -> Bool {
+    /// False too if a key may still be on its way into the field, which `quiet`, a pause with no input, rules out.
+    func arm(_ swap: Swap, generation: Int, quiet: Bool) -> Bool {
         state.withLock {
-            guard $0.generation == generation else { return false }
+            guard $0.generation == generation, quiet || Fix.shows(swap.before + swap.old, typed: $0.recent) else { return false }
             $0.swap = swap
             return true
         }
@@ -243,7 +253,8 @@ class KeyTap: @unchecked Sendable {
             s.armed = nil
             s.held = (swap.pid, Date() + s.holdFor)
             // Reads while it lands are on the way to the whole.
-            s.pending = (swap.before, swap.before + swap.new)
+            (s.pending, s.selected) = ((swap.before, swap.before + swap.new), true)
+            s.recent = swap.before.suffix(Fix.recent) + swap.new
             s.typed += swap.new.count  // The writer's words, or a fix would pass for a paste.
         }
         onFixed?(swap, true)
@@ -290,10 +301,13 @@ class KeyTap: @unchecked Sendable {
             s.generation += 1
             generation = s.generation
             s.armed = nil
-            if typed.isEmpty || target != s.swap?.pid { s.swap = nil } else {
+            // One of these may open a menu, where Return picks: the fix waits until it's past.
+            if typed.isEmpty || target != s.swap?.pid || Fix.isCode(typed + "x") { s.swap = nil } else {
                 s.swap?.old += typed
                 s.swap?.new += typed
             }
+            if typed.isEmpty { s.recent = "" } else { s.recent += typed }
+            if type != .keyDown || !flags.intersection([.maskCommand, .maskControl]).isEmpty { s.strayed += 1 }
             if decision == .pass, let armed, Self.typesNext(armed, typed) { through = (armed.drawing, typed) }
             s.composing = Self.composes(after: s.composing, type: type, keyCode: keyCode, flags: flags)
             if case .accept(let all) = decision, let armed {

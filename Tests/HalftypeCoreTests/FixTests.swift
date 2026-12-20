@@ -41,6 +41,26 @@ import Testing
     #expect(!shorter.old.isEmpty && !shorter.new.isEmpty && "go home now qq ".dropLast(shorter.old.count) + shorter.new == "go home now ")
 }
 
+@Test func numbersAddressesAndMentionsAreLeftAlone() throws {
+    func make(_ typed: String, _ reading: String) -> String? { Fix.make(before: typed, typed: typed, reading: .init(text: reading, keys: typed.count)).map { typed.dropLast($0.old.count) + $0.new } }
+    #expect(make("it costs 4500 now ", "it costs 450 now") == nil)
+    #expect(make("see example.con today ", "see example.com today") == nil)
+    #expect(make("teh room is 4500 now ", "the room is 450 now") == "the room is 4500 now ", "and the slips around them are still fixed")
+    #expect(Fix.open("hi @jo", kept: "") == nil && Fix.open("teh a/b cat", kept: "")?.typed == " cat" && Fix.open("note: teh cat", kept: "")?.typed == "note: teh cat")
+    for code in ["@jo", "/head", ":smi", "#tag", "https://x.com/a", "**bold**", "a_b", "`ls`", "12:30"] { #expect(Fix.isCode(code), "\(code)") }
+    for word in ["note:", "it's", "(so", "end.", "\"yes,\"", "well-read", ":)"] { #expect(!Fix.isCode(word), "\(word)") }
+}
+
+@Test func aKeyNotInTheFieldYetShows() {
+    #expect(Fix.shows("so teh world", typed: "so teh world"))
+    #expect(Fix.shows("a field with more. so teh world", typed: "eh world"))
+    #expect(!Fix.shows("so teh worl", typed: "so teh world"), "the d is on its way")
+    #expect(!Fix.shows("so teh wor", typed: "so teh world"))
+    #expect(Fix.shows("it\u{2019}s\u{00A0}teh World", typed: "it's teh world"), "curled, capitalised or with a hard space by the host")
+    #expect(!Fix.shows("hahahahahahahaha", typed: "hahahahahahahaha"), "two more could be missing, and it would look the same")
+    #expect(!Fix.shows("the", typed: "e") && !Fix.shows("the", typed: ""), "after a click or a Backspace, too few to tell")
+}
+
 @Test func theContextIsCutInSteps() {
     let text = String(repeating: "abcd ", count: 300)
     #expect(Fix.tail("short") == "short")

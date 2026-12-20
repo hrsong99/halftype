@@ -264,9 +264,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     }
     /// Nil for a model of the user's own, which is asked and may say nothing.
     var modelFixes: Bool { activePath.flatMap { path in ModelStore.models.first { store.path($0).path == path } }?.fixes ?? true }
-    /// Where a line is code or a command, every name looks like a slip.
+    /// Where a line is code or a command, every name looks like a slip. By hand: "developer tools", the category an app gives itself, takes in chats
+    /// with coding agents, which are prose.
     static let codeApps: Set<String> = ["com.apple.dt.Xcode", "com.apple.Terminal", "com.googlecode.iterm2", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
-                                        "com.mitchellh.ghostty", "com.sublimetext.4", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "com.exafunction.windsurf"]
+                                        "com.mitchellh.ghostty", "com.sublimetext.4", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "com.exafunction.windsurf",
+                                        "com.microsoft.VSCodeInsiders", "com.vscodium", "com.google.android.studio", "com.panic.Nova", "org.vim.MacVim", "org.gnu.Emacs", "co.zeit.hyper",
+                                        "com.macromates.TextMate", "com.barebones.bbedit", "com.coteditor.CotEditor", "dev.zed.Zed-Preview", "com.cmuxterm.app"]
     static func writesCode(_ id: String) -> Bool { codeApps.contains(id) || id.hasPrefix("com.jetbrains.") }
 
     /// Words the user put back after a fix changed them, or typed in a wrong one's place, newest last: never changed again, and named to the model.
@@ -470,6 +473,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             TISGetInputSourceProperty(source, key).flatMap { Unmanaged<AnyObject>.fromOpaque($0).takeUnretainedValue() as? T }
         }
         watcher.koreanInput.store(property(kTISPropertyInputSourceLanguages, as: [String].self)?.first == "ko", ordering: .relaxed)
+        watcher.englishKeys.store(property(kTISPropertyInputSourceType, as: String.self) == kTISTypeKeyboardLayout as String
+                                  && property(kTISPropertyInputSourceLanguages, as: [String].self)?.first == "en", ordering: .relaxed)
         watcher.twoSet.store(property(kTISPropertyInputSourceID, as: String.self) == TwoSetLayout.source, ordering: .relaxed)
         tap.state.withLock { $0.composing = false }  // Switching source commits.
         watcher.hideNow()

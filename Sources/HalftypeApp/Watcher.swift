@@ -73,8 +73,8 @@ final class Watcher: @unchecked Sendable {
     var writes: (AXUIElement) -> Bool = { AX.get($0, "AXRole") as? String == "AXTextArea" }
     /// The focused field's start that fixing is done with. Nil where nothing is fixed.
     private var done: Done?
-    /// The field at the last read and the keys typed by then, which tell a paste.
-    private var seen: (text: String, keys: Int) = ("", 0)
+    /// The field at the last read, with the keys typed and the clicks and shortcuts by then, which tell a paste and what may be formatted.
+    private var seen: (text: String, keys: Int, strayed: Int) = ("", 0, 0)
     /// A read is out: the next waits for it, or fast typing would end each one before it has an answer. Its number, so one let go is ignored.
     private var fixing = false, fixRequest = 0
     /// Fixes found and not yet in, and the field they were found in: one that has settled, and the rest for a pause or a Return.
@@ -108,6 +108,8 @@ final class Watcher: @unchecked Sendable {
     /// Read on the main thread, as TIS requires, and kept here.
     let koreanInput = Atomic<Bool>(false)
     let twoSet = Atomic<Bool>(false)
+    /// An English keyboard layout, not an input method, whose unfinished text can look like English.
+    let englishKeys = Atomic<Bool>(true)
 
     /// Why there's no ghost in the focused field, or that one shows: set at each place the path stops, and only when it settles, not
     /// while a request is out. No typed text in it.
@@ -348,7 +350,7 @@ final class Watcher: @unchecked Sendable {
         // A ghost Tab can't take would hand Tab to the host, which moves focus out of the field. Asked again after the read, which
         // may have stalled while Secure Input began.
         guard tap.canTake, let focused, var reading = read(focused), tap.canTake else {
-            if tap.state.withLock({ $0.pending != nil }) { return }  // Something of ours is landing, and its old text is selected for a moment.
+            if tap.state.withLock({ $0.pending != nil && $0.selected }) { return }  // A fix is landing, and its old text is selected for a moment.
             (last, lost) = (nil, true)
             clearSuggestion()
             return record(tap.canTake ? .unreadable : .blocked)
@@ -398,8 +400,8 @@ final class Watcher: @unchecked Sendable {
 
     /// What was there at focus or came by paste is left alone, and so is what the writer went back to, which may say what their words are.
     private func follow(_ field: Field, in focused: AXUIElement) {
-        let typed = typed
-        defer { seen = (field.before, typed) }
+        let (typed, strayed) = tap.state.withLock { ($0.typed, $0.strayed) }
+        defer { seen = (field.before, typed, strayed) }
         guard fixes.load(ordering: .relaxed), pid != getpid() else { return leaveField() }
         guard done != nil else {
             if writes(focused) { done = Done(field.before) }
@@ -411,6 +413,11 @@ final class Watcher: @unchecked Sendable {
         }
         let pasted = Visit.pasted(Visit.added(from: seen.text, to: field.before)?.text ?? "", keys: typed - seen.keys)
         teach(done!.follow(before: field.before, after: field.after, pasted: pasted))
+        // Fixes are typed back as plain text, so nothing from before a paste, a click or a shortcut is.
+        if pasted || strayed != seen.strayed {
+            done!.settle(field.before)
+            dropFix()
+        }
     }
 
     private func teach(_ lessons: [Done.Lesson]) {
@@ -422,7 +429,13 @@ final class Watcher: @unchecked Sendable {
 
     private func leaveField() {
         if var left = done { teach(left.leave()) }
-        (done, settledFix, endingFix, refusals) = (nil, nil, nil, 0)
+        (done, refusals) = (nil, 0)
+        dropFix()
+    }
+
+    private func dropFix() {
+        (settledFix, endingFix) = (nil, nil)
+        tap.state.withLock { $0.swap = nil }
         guard fixing else { return }
         fixing = false
         fixRequest += 1
@@ -432,7 +445,7 @@ final class Watcher: @unchecked Sendable {
     /// Asks what the line so far was meant as, unless a read is out already, and puts in what's ready. Each read of the field comes here.
     private func fixAlong(_ before: String) {
         putIn()
-        guard !fixing, !koreanInput.load(ordering: .relaxed), refusals < 2, let completer, let focused, let done, !done.isOpen,
+        guard !fixing, englishKeys.load(ordering: .relaxed), refusals < 2, let completer, let focused, let done, !done.isOpen,
               let (start, typed) = Fix.open(before, kept: done.text) else { return }
         if context == nil { context = Reader.context(of: focused) }
         fixRequest += 1
@@ -456,19 +469,19 @@ final class Watcher: @unchecked Sendable {
         fixAlong(now.before)
     }
 
-    /// Arms the fix that's ready over the keys typed since it was found, and has it go in: at once if it has settled, or else at a pause.
-    private func putIn() {
-        guard let found = settledFix ?? endingFix, let last, let focused, let done, !done.isOpen, !koreanInput.load(ordering: .relaxed) else { return }
+    /// Arms the fix that's ready over the keys typed since it was found, and has it go in: at once if it has settled, or else at a pause, which
+    /// is also when one goes in that had to wait for a key still landing. `quiet`: this is the pause.
+    private func putIn(quiet: Bool = false) {
+        guard let found = settledFix ?? endingFix, let last, !last.marked, let focused, let done, !done.isOpen, englishKeys.load(ordering: .relaxed) else { return }
         let now = settled(last.field), since = now.before.dropFirst(found.field.count), fix = found.fix
-        guard now.before.hasPrefix(found.field), !since.contains(where: \.isNewline), !hasTextAfterCaret(now) else { return (settledFix, endingFix) = (nil, nil) }
+        guard now.before.hasPrefix(found.field), !since.contains(where: \.isNewline), !since.split(separator: " ").contains(where: { Fix.isCode(String($0)) }), !hasTextAfterCaret(now) else { return (settledFix, endingFix) = (nil, nil) }
         let before = String(found.field.dropLast(fix.old.count))
         let swap = KeyTap.Swap(pid: pid, field: focused, at: before.utf16.count - last.skipped, old: fix.old + since, new: fix.new + since, before: before,
                                settles: before + fix.new.dropLast(fix.rest), changes: fix.changes)
-        // A key not read yet refuses it, and its own read brings this back.
-        guard tap.canTake, tap.arm(swap, generation: lastGeneration) else { return }
-        if settledFix != nil { return tap.nudge() }
         let generation = lastGeneration
-        queue.asyncAfter(deadline: .now() + pause) { [weak self] in if self?.tap.generation == generation { self?.tap.nudge() } }
+        guard tap.canTake, tap.generation == generation else { return }  // A key not read yet, whose own read brings this back.
+        if tap.arm(swap, generation: generation, quiet: quiet), quiet || settledFix != nil { return tap.nudge() }
+        queue.asyncAfter(deadline: .now() + pause) { [weak self] in if let self, tap.generation == generation { putIn(quiet: true) } }
     }
 
     /// Not in our own window (Try It, the lessons), whose text is ours. Secure fields and paused apps never get this far.

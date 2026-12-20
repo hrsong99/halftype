@@ -69,9 +69,9 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
 
     /// Once one case fails the rest are skipped: this holds the user's keyboard.
     static var failed = false
-    /// Typed at `gap` ms a key through the whole path: real key events, the real tap, reads of the real field. Only the model is a fake, which takes
+    /// Typed at `gap` ms a key, or at 0 in bursts of three with nothing between, so that some are still on their way in when a fix is ready, through the whole path: real key events, the real tap, reads of the real field. Only the model is a fake, which takes
     /// 40 ms as the real one does. What was in the field before stays as it is, slips and all.
-    @Test(arguments: cases.map { ($0, 60) } + [("one", 25), ("wrapped", 25), ("area", 25)]) func fixesWhatIsTyped(_ id: String, _ gap: Int) async throws {
+    @Test(arguments: cases.map { ($0, 60) } + [("one", 25), ("wrapped", 25), ("area", 25), ("one", 0), ("wrapped", 0), ("area", 0)]) func fixesWhatIsTyped(_ id: String, _ gap: Int) async throws {
         guard !Self.failed else { return }
         Self.failed = true
         try #require(AXIsProcessTrusted())
@@ -106,7 +106,7 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
         try #require(await wait(2) { watcher.queue.sync { watcher.focused.map { CFEqual($0, e) } ?? false } }, "not the focused field")
         await watcher.settle()
 
-        for c in "teh end fo teh wrold is teh end " {
+        for (n, c) in "teh end fo teh wrold is teh end ".enumerated() {
             // Never into the user's own app.
             try #require(NSWorkspace.shared.frontmostApplication?.processIdentifier == browser, "the browser isn't in front")
             let units = Array(String(c).utf16)
@@ -115,7 +115,7 @@ private let browser = ProcessInfo.processInfo.environment["HALFTYPE_SWAP_PID"].f
                 key.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                 key.post(tap: .cghidEventTap)
             }
-            try await Task.sleep(for: .milliseconds(gap))
+            if gap > 0 || n % 3 == 2 { try await Task.sleep(for: .milliseconds(gap > 0 ? gap : 90)) }
             watcher.scheduleUpdate()
         }
         let expected = before + "the end of the world is the end "
