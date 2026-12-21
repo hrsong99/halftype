@@ -1436,7 +1436,7 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(told.withLock { $0 } == [.init(word: "jiwon", instead: "join", restored: true)])
         await type("or later ok ", watcher)
         #expect(text == "ask jiwon now or later ok ", "not changed back")
-        watcher.queue.sync { watcher.mine = ["jiwon"] }
+        watcher.queue.sync { (watcher.mine, watcher.kept) = (["jiwon"], ["jiwon"]) }
         await put("", watcher)
         await type("jiwon said yes ", watcher)
         #expect(text == "jiwon said yes ")
@@ -1483,6 +1483,7 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(app.ownWords == ["jiwon"])
         app.learn([Done.Lesson(word: "ws", instead: "as", restored: true), Done.Lesson(word: "zorvathel", instead: "zorva", restored: true), Done.Lesson(word: "caret", instead: "cart", restored: true)])
         #expect(app.ownWords == ["jiwon", "zorvathel", "caret"], "a typo one slip from a real word isn't theirs")
+        #expect(App.kept(app.ownWords) == ["jiwon", "zorvathel"], "a real word put back is only a nudge, not never changed")
         #expect(App.isTypo("you'rer") && App.isTypo("teh") && !App.isTypo("kubectl") && !App.isTypo("caret"))
     }
     @Test func learntWordsAreReadBackInOrderLessThoseTakenBack() {

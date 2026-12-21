@@ -963,7 +963,7 @@ private struct VibeTypingPage: View {
             }
             .help("Kept with your saved typing, and gone with its Delete All under General: each message as you typed it, every change to it, erased text included, and when.")
             if !app.ownWords.isEmpty {
-                Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
+                Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Learnt: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
                     Button("Forget All") { wordsStay = !app.forgetWords() }
                 }
                 .help(app.ownWords.reversed().joined(separator: ", "))

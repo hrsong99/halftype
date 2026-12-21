@@ -76,8 +76,9 @@ final class Watcher: @unchecked Sendable {
     let fixes = Atomic<Bool>(false)
     /// No key for this long is a pause: then the last words, which wait for what follows them, are taken as best read.
     var pause: TimeInterval = 0.5
-    /// The writer's own words, as they spell them, newest last: named to the model, and never changed.
-    var mine: [String] = []
+    /// The writer's own words, as they spell them, newest last: named to the model. `kept`: those the dictionary hasn't got, bare, never
+    /// changed; a real word is only a nudge, as `me` put back once may still be meant as `my` (John, 2026-12-21).
+    var mine: [String] = [], kept: Set<String> = []
     /// Told of words put right by hand.
     var onLessons: (([Done.Lesson]) -> Void)?
     /// Whether a field is for writing: a search box, an address bar or a form's line holds names and codes, not sentences.
@@ -479,8 +480,7 @@ final class Watcher: @unchecked Sendable {
         guard id == fixRequest, fixing else { return }
         fixing = false
         guard let answer else { return }
-        let mine = Set(mine.map(Fix.bare))
-        (readyFix, endingFix) = (line.ready(answer, mine: mine).map { (line.field, $0) }, line.ending(answer, mine: mine).map { (line.field, $0) })
+        (readyFix, endingFix) = (line.ready(answer, mine: kept).map { (line.field, $0) }, line.ending(answer, mine: kept).map { (line.field, $0) })
         // Settled as it stands: read as context from here on.
         if let fix = readyFix?.fix, fix.old.isEmpty {
             done?.settle(fix.settles)

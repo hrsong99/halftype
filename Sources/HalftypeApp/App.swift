@@ -311,9 +311,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
                                         "com.macromates.TextMate", "com.barebones.bbedit", "com.coteditor.CotEditor", "dev.zed.Zed-Preview", "com.cmuxterm.app"]
     static func writesCode(_ id: String) -> Bool { codeApps.contains(id) || id.hasPrefix("com.jetbrains.") }
 
-    /// Words the user put back after a fix changed them, or typed in a wrong one's place, newest last: never changed again, and named to the model.
-    /// Sealed as saved typing is, in a file of its own; a record "-word" takes one back.
-    @Published private(set) var ownWords: [String] = [] { didSet { let words = ownWords, watcher = watcher; watcher.queue.async { watcher.mine = words } } }
+    /// Words the user put back after a fix changed them, or typed in a wrong one's place, newest last: named to the model, and never changed
+    /// again unless the dictionary has them (`Watcher.kept`). Sealed as saved typing is, in a file of its own; a record "-word" takes one back.
+    @Published private(set) var ownWords: [String] = [] {
+        didSet {
+            let words = ownWords, kept = App.kept(words), watcher = watcher
+            watcher.queue.async { (watcher.mine, watcher.kept) = (words, kept) }
+        }
+    }
     private lazy var wordFile: Typing? = App.tallyFile == nil ? nil : Typing(file: App.support.appendingPathComponent("words.sealed"), deleteKey: { true })
     /// The last Forget All: a load or a lesson begun before it, still on its way, mustn't bring its words back.
     private var wordsForgotten = Date.distantPast
@@ -326,6 +331,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             DispatchQueue.main.async { if asked > self.wordsForgotten { self.ownWords = App.words(words.filter { !App.isTypo($0) } + self.ownWords) } }
         }
     }
+    /// Those never changed: words the dictionary hasn't got, bare.
+    static func kept(_ words: [String]) -> Set<String> { Set(words.filter { !isKnown($0) }.map(Fix.bare)) }
     static func isKnown(_ word: String) -> Bool {
         NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
     }
