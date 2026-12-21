@@ -258,7 +258,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func pruneTyping() {
         if let months = keepTyping.months, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) { typing?.prune(before: cutoff) }
     }
-    /// How Fix Typos As You Type runs: over the loaded suggestion model (0 MB extra, best on names/unusual words)
+    /// How Vibe Typing runs: over the loaded suggestion model (0 MB extra, best on names/unusual words)
     /// or over the tiny 105 MB SmolLM2 135M model (much faster, weaker on unusual words, works even with Qwen 3.5).
     enum FixMode: String, CaseIterable, Sendable { case accurate, fast }
     /// Fixes sloppy typing as you go (`Watcher.fixes`). A beta, off by default: it changes what you typed without asking.

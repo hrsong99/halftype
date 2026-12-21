@@ -78,7 +78,7 @@ Every number is from a replay of real typing, scored by exact match, on an M5. H
 
 **Not built, and not compared:** beam search and reranking. Greedy with the gate was the simplest thing that met the bar, and no test here says a beam wouldn't beat it. The beam that fixes sloppy typing is the next section.
 
-## Fix Typos As You Type (a beta, off by default)
+## Vibe Typing (formerly Fix Typos As You Type, beta, off by default)
 
 Types over your slips as you go, most of them as the word ends. How well it reads and what it costs: [bench/garble](../bench/garble/README.md).
 
