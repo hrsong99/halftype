@@ -337,9 +337,12 @@ final class Fixer {
         /// The line's start has become the end of the context, which was `old`. Only readings that say just that go on, even from the middle of a
         /// read. False if none do.
         func start(after old: String, as new: String) -> Bool {
-            let old = Array(old.utf8), new = Fixer.plain(new.utf8)
+            // `plain` goes a character at a time, so only the part after `old` need be compared, and most contexts are turned away at once.
+            let base = Fixer.plain(old.utf8), new = Fixer.plain(new.utf8)
+            guard new.starts(with: base) else { return false }
+            let tail = Array(new[base.count...])
             guard let (start, n) = buckets.reversed().lazy.joined().compactMap({ r in
-                r.ends.last { Fixer.plain(old + r.text[..<$0.text]) == new }.map { (Array(r.text[..<$0.text]), $0.keys) }
+                r.ends.last { Fixer.plain(r.text[..<$0.text]) == tail }.map { (Array(r.text[..<$0.text]), $0.keys) }
             }).first else { return false }
             func rest(_ r: Reading) -> Reading? {
                 guard r.text.starts(with: start), r.used.j >= n else { return nil }
