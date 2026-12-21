@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import HalftypeCore
 import Security
 
 /// Saved typing, Personal Model's training data (docs/pricing.md "Saved typing"): one file, each line one record sealed with AES-GCM
@@ -11,8 +12,10 @@ final class Typing: @unchecked Sendable {
         /// The prompt it trains on (`Visit.context`): the screen's text before the field, then the field's before the added text.
         var context: String
         var text: String
-        /// With Vibe Typing on: `text` as it was typed, before its fixes went in, when one did and is still there. To measure and improve it by.
+        /// With Save Typing History and Vibe Typing on, to measure and improve it by: `text` as it was typed, before its fixes went in, when one
+        /// did and is still there; and every change to the field in the visit, erased text included.
         var typed: String? = nil
+        var history: [Visit.Edit]? = nil
     }
 
     /// The key's Keychain item. Tests pass their own key.

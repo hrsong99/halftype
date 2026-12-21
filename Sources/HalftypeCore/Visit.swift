@@ -1,16 +1,41 @@
 /// Saved typing (docs/pricing.md): one visit to a field, from the first read to leaving it or its emptying, keeps what the user
-/// added during it, with what came before as the training prompt. Text typed and erased within the visit isn't kept.
+/// added during it, with what came before as the training prompt. Text typed and erased within the visit is kept only in its `Edit`s, with
+/// Save Typing History on.
 public enum Visit {
     /// The span that changed between arrival and departure, and the field's text before it. Nil if nothing was added.
     /// shortcut: edits in two places keep the text between them too, which `keeps` drops once that's over half; diff by words if it matters.
     public static func added(from arrival: String, to departure: String) -> (before: String, text: String)? {
-        let a = Array(arrival), d = Array(departure)
+        edit(from: arrival, to: departure).flatMap { $0.new.isEmpty ? nil : (String(departure.prefix($0.at)), $0.new) }
+    }
+
+    /// One change to a field in a visit, `ms` into it: `new` took the place of `old` after its first `at` characters. `fix`: Vibe Typing's, as it
+    /// went in; the next read's change shows it again, with whatever was typed alongside.
+    public struct Edit: Codable, Equatable, Sendable {
+        public var ms: Int, at: Int, old: String, new: String, fix = false
+        public init(ms: Int, at: Int, old: String, new: String, fix: Bool = false) { (self.ms, self.at, self.old, self.new, self.fix) = (ms, at, old, new, fix) }
+    }
+
+    /// What changed from one text to the other, as one span. Nil if nothing did.
+    public static func edit(from a: String, to b: String, ms: Int = 0) -> Edit? {
+        let a = Array(a), d = Array(b)
         var start = 0
         while start < a.count, start < d.count, a[start] == d[start] { start += 1 }
         var end = 0  // Common tail, not overlapping the head.
         while end < a.count - start, end < d.count - start, a[a.count - 1 - end] == d[d.count - 1 - end] { end += 1 }
-        let text = String(d[start..<(d.count - end)])
-        return text.isEmpty ? nil : (String(d[..<start]), text)
+        guard start < a.count - end || start < d.count - end else { return nil }
+        return Edit(ms: ms, at: start, old: String(a[start..<(a.count - end)]), new: String(d[start..<(d.count - end)]))
+    }
+
+    /// Whether a change takes out only text added since `arrival`, which the field said when the visit began and says `latest` now.
+    public static func within(_ edit: Edit, typedOver arrival: String, _ latest: String) -> Bool {
+        guard !edit.old.isEmpty else { return true }
+        guard let added = Visit.edit(from: arrival, to: latest) else { return false }
+        return edit.at >= added.at && edit.at + edit.old.count <= added.at + added.new.count
+    }
+
+    /// Adds a read's change to a visit's history. Keys typed on from where the last change ended join it, so a run of typing is one change.
+    public static func append(_ edit: Edit, to history: inout [Edit]) {
+        if let last = history.last, !last.fix, !edit.fix, edit.old.isEmpty, edit.at == last.at + last.new.count { history[history.count - 1].new += edit.new } else { history.append(edit) }
     }
 
     /// Kept: two words or more, which also leaves out codes and passwords typed into plain fields, and at least half of it typed

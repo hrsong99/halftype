@@ -254,7 +254,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     }
     /// Nil outside the app itself, as `tallyFile`: tests and the e2e runner must not touch the real file or Keychain item.
     lazy var typing: Typing? = App.tallyFile == nil ? nil : Typing(file: App.support.appendingPathComponent("typing.sealed"))
-    func applySaving() { watcher.saves.store(savesTyping && typing != nil, ordering: .relaxed) }
+    /// Save Typing History, under Vibe Typing: off by default, as it keeps erased text too (John, 2026-12-21: to improve Vibe Typing).
+    @Published var savesHistory = UserDefaults.standard.bool(forKey: "savesHistory") {
+        didSet { UserDefaults.standard.set(savesHistory, forKey: "savesHistory"); applySaving() }
+    }
+    func applySaving() {
+        watcher.saves.store(savesTyping && typing != nil, ordering: .relaxed)
+        watcher.savesHistory.store(savesHistory && fixesTyping, ordering: .relaxed)
+    }
     func pruneTyping() {
         if let months = keepTyping.months, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) { typing?.prune(before: cutoff) }
     }
@@ -265,6 +272,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     @Published var fixesTyping = UserDefaults.standard.bool(forKey: "fixesTyping") {
         didSet {
             UserDefaults.standard.set(fixesTyping, forKey: "fixesTyping")
+            applySaving()
             rebind()
         }
     }
@@ -396,7 +404,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             DispatchQueue.main.async { self?.learn(lessons, at: taught) }
         }
         loadWords()
-        watcher.onVisit = { [weak self] context, text, typed, began in self?.typing?.append(Typing.Record(date: Date(), context: context, text: text, typed: typed), began: began) }
+        watcher.onVisit = { [weak self] record, began in self?.typing?.append(record, began: began) }
         pruneTyping()
         // The app runs for weeks between launches, so Keep is applied each new day too, not only at launch.
         _ = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in self?.pruneTyping() }

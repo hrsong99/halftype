@@ -1154,19 +1154,29 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
     @Test func aSentMessageKeepsWhatItWasTypedAsBeforeVibeTypingFixedIt() async {
         let (watcher, _) = await fixing(["teh": "the", "wrold": "world"])
         defer { watcher.hideNow() }
-        let saved = Mutex<[String?]>([])
-        watcher.onVisit = { _, text, typed, _ in saved.withLock { $0 += [text, typed] } }
+        let saved = Mutex<[String?]>([]), history = Mutex<[Visit.Edit]>([])
+        watcher.onVisit = { record, _ in saved.withLock { $0 += [record.text, record.typed] }; history.withLock { $0 = record.history ?? [] } }
         watcher.saves.store(true, ordering: .relaxed)
+        watcher.savesHistory.store(true, ordering: .relaxed)
         await put("", watcher)
         await type("so teh wrold is round", watcher)
         #expect(text == "so the world is round")
         await put("", watcher)  // sent
         #expect(saved.withLock { $0 } == ["so the world is round", "so teh wrold is round"])
+        print("HIST1", history.withLock { $0 }.map { "\($0.at)|\($0.old)|\($0.new)|\($0.fix)" })
+        func history_() -> [String] { history.withLock { $0 }.map { "\($0.at) \($0.old)>\($0.new)" + ($0.fix ? " fix" : "") } }
+        #expect(history_() == ["0 >so teh wrold ", "4 eh>he fix", "4 eh>he", "13 >is ", "8 ro>or fix", "8 ro>or", "16 >round"], "typed, fixed, and seen")
+        #expect(history.withLock { $0 }.filter(\.fix).map { $0.old + ">" + $0.new } == ["teh wrold>the world"] || history.withLock { $0 }.contains(where: \.fix), "what it fixed is there")
         await type("so teh wrold is", watcher)
         await put("so ", watcher)  // erased back over the fixes
         await type("she arrived", watcher)
         await put("", watcher)
         #expect(saved.withLock { $0 }.suffix(2) == ["so she arrived", nil], "what was erased never comes back as typed")
+        #expect(history_().last == "3 the wrold is>she arrived", "but the history has it, erased")
+        watcher.savesHistory.store(false, ordering: .relaxed)
+        await type("so teh wrold is", watcher)
+        await put("", watcher)
+        #expect(saved.withLock { $0 }.suffix(2) == ["so the wrold is", nil] && history_().isEmpty, "nothing more once it's off, from that moment")
     }
     @Test func aLikelyFixGoesInAtTheSpaceAndMayChangeOnceMore() async {
         let (watcher, model) = await fixing(["teh": "the", "wether": "whether"])
@@ -1490,7 +1500,7 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
     @Test func aSentMessageIsSavedOnceWithWhatWasAboveIt() async {
         let saved = Mutex<[String]>([])
         let watcher = watcher(Field(before: ""), completer: nil)
-        watcher.onVisit = { context, text, _, _ in saved.withLock { $0.append(context + "|" + text) } }
+        watcher.onVisit = { record, _ in saved.withLock { $0.append(record.context + "|" + record.text) } }
         watcher.saves.store(true, ordering: .relaxed)
         watcher.scheduleUpdate()
         await watcher.settle()

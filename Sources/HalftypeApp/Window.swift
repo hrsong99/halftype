@@ -651,7 +651,7 @@ private struct SavedTyping: View {
     }
 
     /// On hover only: onboarding doesn't mention it (John, 2026-11-11).
-    static let explained = "If you get Personal Model, it learns from what you've already written, so it's good from day one. Kept: what you add to a field, with the text on screen before it, and with Vibe Typing on, how you typed it before its fixes. Never passwords, paused apps or pastes. Encrypted with a key in your Keychain; sent only for a training you start."
+    static let explained = "If you get Personal Model, it learns from what you've already written, so it's good from day one. Kept: what you add to a field, with the text on screen before it, and with Save Typing History on, how you typed it and every change. Never passwords, paused apps or pastes. Encrypted with a key in your Keychain; sent only for a training you start."
 
     private var note: String {
         if failed { return "Couldn't delete all of it. Try again, or remove the .sealed files in Application Support." }
@@ -680,6 +680,10 @@ private struct SavedTyping: View {
                     Text(record.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
                     Text(record.text).textSelection(.enabled)
                     if let typed = record.typed { Text("Typed: " + typed).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if let history = record.history, !history.isEmpty {
+                        Text("History: " + history.map { ($0.fix ? "fix " : "") + ($0.old.isEmpty ? "+" + $0.new : $0.new.isEmpty ? "−" + $0.old : $0.old + " → " + $0.new) }.joined(separator: " · "))
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+                    }
                     if !record.context.isEmpty {
                         Text(record.context.suffix(200)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                     }
@@ -953,6 +957,11 @@ private struct VibeTypingPage: View {
                 }
                 Choice(selection: Binding(get: { app.fixMode }, set: { app.chooseFixMode($0) }), [(.accurate, "Accurate"), (.fast, "Fast")])
             }
+            Row(title: "Save Typing History", note: app.savesTyping ? "What you type, what it fixes and what you undo, to improve it. Encrypted, this Mac only."
+                    : "Needs Save What You Type, under General.") {
+                Toggle("", isOn: $app.savesHistory).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden().disabled(!app.savesTyping)
+            }
+            .help("Kept with your saved typing, and gone with its Delete All under General: each message as you typed it, every change to it, erased text included, and when.")
             if !app.ownWords.isEmpty {
                 Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
                     Button("Forget All") { wordsStay = !app.forgetWords() }

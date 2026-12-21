@@ -50,3 +50,17 @@ import Testing
     #expect(Visit.Swap(at: 3, old: "teh wr", new: "the wr") == Visit.Swap(at: 3, old: "teh", new: "the"), "keys typed since the read aren't part of the fix")
     #expect(Visit.typed("so", undoing: [Visit.Swap(at: -1, old: "a", new: "b")]) == nil)
 }
+
+@Test func aVisitsHistoryKeepsEveryChangeWithRunsOfTypingAsOne() {
+    #expect(Visit.edit(from: "so teh", to: "so the", ms: 5) == Visit.Edit(ms: 5, at: 4, old: "eh", new: "he"))
+    #expect(Visit.edit(from: "same", to: "same") == nil)
+    var history: [Visit.Edit] = []
+    for (before, after) in [("", "s"), ("s", "so"), ("so", "so q"), ("so q", "so ")] { Visit.append(Visit.edit(from: before, to: after)!, to: &history) }
+    #expect(history == [Visit.Edit(ms: 0, at: 0, old: "", new: "so q"), Visit.Edit(ms: 0, at: 3, old: "q", new: "")], "typed as one run, then erased")
+    Visit.append(Visit.Edit(ms: 9, at: 3, old: "teh", new: "the", fix: true), to: &history)
+    Visit.append(Visit.edit(from: "so the", to: "so the end")!, to: &history)
+    #expect(history.count == 4, "a fix, and typing after it, are each their own")
+    let erase = Visit.Edit(ms: 0, at: 8, old: "teh", new: "")
+    #expect(Visit.within(erase, typedOver: "Notes:\n", "Notes:\nso teh") && Visit.within(Visit.Edit(ms: 0, at: 0, old: "", new: "x"), typedOver: "a", "a"))
+    #expect(!Visit.within(Visit.Edit(ms: 0, at: 0, old: "Notes:\nso", new: "ok"), typedOver: "Notes:\n", "Notes:\nso teh"), "text from before the visit")
+}

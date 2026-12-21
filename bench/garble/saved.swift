@@ -1,5 +1,6 @@
-// Turns the app's saved typing, where Vibe Typing changed it, into a session run.sh scores: each line as typed, and as it was sent.
-//   swift bench/garble/saved.swift      then  bench/garble/run.sh <the file it names> <model.gguf>
+// Turns the app's saved typing history (Save Typing History, under Vibe Typing) into two files: a session run.sh scores, each line as typed
+// and as it was sent, and `.history.jsonl`, each message with every change to it (typed, fixed, erased), for reading what went wrong.
+//   swift bench/garble/saved.swift      then  bench/garble/run.sh <the .jsonl it names> <model.gguf>
 // The Keychain asks once to let it open the key (README, Privacy). It writes a plain copy, only into ~/halftype-lab-private/garble/,
 // readable by you alone and kept out of backups; Delete All in the app doesn't reach it, so delete it once scored.
 // `meant` is what was sent, so a slip nobody put right counts as meant: read the lines again before trusting a score.
@@ -7,7 +8,8 @@ import CryptoKit
 import Foundation
 import Security
 
-struct Record: Decodable { var date: Date, context: String, text: String, typed: String? }
+struct Edit: Codable { var ms: Int, at: Int, old: String, new: String, fix: Bool }
+struct Record: Codable { var date: Date, context: String, text: String, typed: String?, history: [Edit]? }
 struct Line: Encodable { var round = "app", context: String, keys: [[Float]], meant: String }
 
 let home = FileManager.default.homeDirectoryForCurrentUser
@@ -45,12 +47,18 @@ for r in records {
     }
 }
 try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-// Private and out of backups before any text is in it.
-guard FileManager.default.createFile(atPath: out.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { fatalError("Can't create \(out.path)") }
-var excluded = out, values = URLResourceValues()
-values.isExcludedFromBackup = true
-try excluded.setResourceValues(values)
-let encoder = JSONEncoder(), handle = try FileHandle(forWritingTo: out)
-try handle.write(contentsOf: Data(try lines.map { String(decoding: try encoder.encode($0), as: UTF8.self) }.joined(separator: "\n").utf8))
-try handle.close()
-print("\(lines.count) lines from \(records.filter { $0.typed != nil }.count) of \(records.count) saved records: \(out.path)")
+/// Private and out of backups before any text is in it.
+func write(_ rows: [some Encodable], to url: URL) throws {
+    guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { fatalError("Can't create \(url.path)") }
+    var excluded = url, values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try excluded.setResourceValues(values)
+    let encoder = JSONEncoder(), handle = try FileHandle(forWritingTo: url)
+    try handle.write(contentsOf: Data(try rows.map { String(decoding: try encoder.encode($0), as: UTF8.self) }.joined(separator: "\n").utf8))
+    try handle.close()
+}
+let histories = records.filter { $0.history != nil }, historyFile = out.deletingPathExtension().appendingPathExtension("history.jsonl")
+try write(lines, to: out)
+try write(histories, to: historyFile)
+print("\(lines.count) lines to score from \(records.filter { $0.typed != nil }.count) of \(records.count) saved records: \(out.path)")
+print("\(histories.count) messages with their history: \(historyFile.path)")
