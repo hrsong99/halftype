@@ -1343,7 +1343,7 @@ final class Fixer {
             }
             guard let (startText, n) = found, n <= keys.count else { return false }
             if !specQueue.isEmpty && n > specBase {
-                do { try flushSpeculative(warmLast: true) } catch { return false }
+                do { try flushSpeculative() } catch { return false }
             }
             if !specQueue.isEmpty && n > specBase { return false }
             let startPlain = Fixer.plain(startText)
@@ -1444,7 +1444,7 @@ final class Fixer {
             if target <= processedEnd {
                 if !specQueue.isEmpty {
                     // Flush clean batch once we reach the end of the completed words so `ending` and `likely` are always exact.
-                    try flushSpeculative(warmLast: false)
+                    try flushSpeculative()
                     return true
                 }
                 if beams[latestTarget] == nil && latestTarget > 0 { try warmLatest() }
@@ -1453,7 +1453,7 @@ final class Fixer {
 
             let newWords = splitWords(from: processedEnd, to: target)
             guard !newWords.isEmpty else {
-                if !specQueue.isEmpty { try flushSpeculative(warmLast: false) }
+                if !specQueue.isEmpty { try flushSpeculative() }
                 return true
             }
 
@@ -1467,7 +1467,8 @@ final class Fixer {
                     if specQueue.isEmpty { specBase = curPos }
                     specQueue.append(SpecItem(start: w.start, end: w.end, vocabId: vocabId, bytes: slice))
                     if specQueue.count >= Fixer.specMax || isLast {
-                        try flushSpeculative(warmLast: !isLast)
+                        try flushSpeculative()
+                        guard (specQueue.last?.end ?? (boundaries.last ?? 0)) > processedEnd else { throw Failed() }
                         return false
                     }
                     continue
@@ -1475,21 +1476,19 @@ final class Fixer {
 
                 // Non-clean / typo / ambiguous word: flush buffered clean words first, then decode THIS word and yield!
                 if !specQueue.isEmpty {
-                    try flushSpeculative(warmLast: true)
+                    try flushSpeculative()
+                    guard (specQueue.last?.end ?? (boundaries.last ?? 0)) > processedEnd else { throw Failed() }
                     return false
                 }
                 if beams[latestTarget] == nil { try warmLatest() }
-                try decodeOneWord(start: w.start, end: w.end, warmAfter: !isLast)
-                if isLast {
-                    try warmLatest()
-                    return false // Yield once after decoding a word so `advance` is always cooperative!
-                }
+                try decodeOneWord(start: w.start, end: w.end, warmAfter: true)
+                guard (boundaries.last ?? 0) > processedEnd else { throw Failed() }
                 return false
             }
             return true
         }
 
-        private func flushSpeculative(warmLast: Bool) throws {
+        private func flushSpeculative() throws {
             guard !specQueue.isEmpty else { return }
             let queued = specQueue
             let basePos = specBase
@@ -1497,8 +1496,8 @@ final class Fixer {
 
             if beams[basePos] == nil { try warmLatest() }
             guard let baseHyp = beams[basePos]?.first, let baseLine = baseHyp.line else {
-                for (j, w) in queued.enumerated() {
-                    try decodeOneWord(start: w.start, end: w.end, warmAfter: warmLast || j < queued.count - 1)
+                for w in queued {
+                    try decodeOneWord(start: w.start, end: w.end, warmAfter: true)
                 }
                 return
             }
@@ -1507,8 +1506,8 @@ final class Fixer {
             let tokens = queued.map(\.vocabId)
             let lp0 = baseLine.exactLogP(tokens[0])
             if lp0 < Fixer.specMinLP || cleanNeighborsCompete(wordSlice: queued[0].bytes, exactVocabId: tokens[0], exactLP: lp0, lookup: { baseLine.exactLogP($0) }) {
-                for (j, w) in queued.enumerated() {
-                    try decodeOneWord(start: w.start, end: w.end, warmAfter: warmLast || j < queued.count - 1)
+                for w in queued {
+                    try decodeOneWord(start: w.start, end: w.end, warmAfter: true)
                 }
                 return
             }
@@ -1570,7 +1569,7 @@ final class Fixer {
                 latestHyps = [okHyp]
                 for j in failedAt..<queued.count {
                     let w = queued[j]
-                    try decodeOneWord(start: w.start, end: w.end, warmAfter: warmLast || j < queued.count - 1)
+                    try decodeOneWord(start: w.start, end: w.end, warmAfter: true)
                 }
             }
         }
@@ -1896,14 +1895,13 @@ final class Fixer {
                 }
             }
             let warmed = latestHyps.filter { $0.line != nil }
-            if !warmed.isEmpty {
-                beams[end] = warmed
-                if !boundaries.contains(end) { boundaries.append(end); boundaries.sort() }
-                latestHyps = warmed
-                if boundaries.count >= 2 {
-                    let prevB = boundaries[boundaries.count - 2]
-                    if let arr = beams[prevB], arr.count > 2 { beams[prevB] = Array(arr.prefix(2)) }
-                }
+            guard !warmed.isEmpty else { throw Failed() }
+            beams[end] = warmed
+            if !boundaries.contains(end) { boundaries.append(end); boundaries.sort() }
+            latestHyps = warmed
+            if boundaries.count >= 2 {
+                let prevB = boundaries[boundaries.count - 2]
+                if let arr = beams[prevB], arr.count > 2 { beams[prevB] = Array(arr.prefix(2)) }
             }
         }
 

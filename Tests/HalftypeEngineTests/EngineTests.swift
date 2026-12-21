@@ -305,6 +305,14 @@ private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0
     #expect(fix(rest + "at teh office ", after: "\n" + start.text).map { (start.text + $0).lowercased() }?.hasPrefix("the meeting is at noon tomorrow at the office") == true)
     #expect(fix("Priya ships it ")?.hasPrefix("Priya ships it") == true, "what's right stays, capitals too")
     #expect(fix("hahahahahahahahahahahahahahahahahaha ")?.lowercased().hasPrefix("hahahahahahahahahahahahahahahahahaha") == true, "30+ letter run never crashes")
+    // Key-by-key rollback on an unlikely clean word ("as") must advance instead of looping, and still fix later typos.
+    var field = ""
+    for ch in "so you're as sure it qwill work and thi sis fast " {
+        field.append(ch)
+        _ = fix(field)
+    }
+    let keyByKey = fix(field)?.lowercased() ?? ""
+    #expect(keyByKey.contains("will work") && keyByKey.contains("this is fast"), "key-by-key rollback and later fixes: \(keyByKey)")
     #expect(fix("한글") == nil, "not keys")
     // Likely right as soon as its space is typed, but not at a full stop, which may be inside an address.
     func likely(_ typed: String) -> Fix.Reading? {
