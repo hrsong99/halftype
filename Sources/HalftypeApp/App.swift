@@ -322,8 +322,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         loading.async { [self] in
             guard let file = DispatchQueue.main.sync(execute: { wordFile }), file.exists else { return }
             let words = App.words(file.all().map(\.text))
-            DispatchQueue.main.async { if asked > self.wordsForgotten { self.ownWords = App.words(words + self.ownWords) } }
+            // Typos learnt before the slip rule drop out here too.
+            DispatchQueue.main.async { if asked > self.wordsForgotten { self.ownWords = App.words(words.filter { !App.isTypo($0) } + self.ownWords) } }
         }
+    }
+    static func isKnown(_ word: String) -> Bool {
+        NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
+    }
+    /// Not in the dictionary, and one slip from a word that is: the Mac's own spelling guesses.
+    static func isTypo(_ word: String) -> Bool {
+        guard !isKnown(word) else { return false }
+        let guesses = NSSpellChecker.shared.guesses(forWordRange: NSRange(location: 0, length: (word as NSString).length), in: word, language: "en", inSpellDocumentWithTag: 0) ?? []
+        return guesses.contains { Fix.oneSlip(word, $0) }
     }
     static func words(_ records: [String]) -> [String] {
         records.reduce(into: []) { words, record in
@@ -331,14 +341,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             if !record.hasPrefix("-") { words.append(record) }
         }
     }
-    /// A word they typed and a fix took away is theirs, whatever it is. One put in by hand is only if the Mac's dictionary hasn't got it: the
-    /// model knows the rest. One taken back for another was no word of theirs.
+    /// A real word they typed and a fix took away is theirs. One the Mac's dictionary hasn't got is theirs too, put back or put in by hand, unless
+    /// it's a typo: one slip from a word the dictionary has (`ws`, `you'rer`; John 2026-12-21). The model knows the rest. One taken back for
+    /// another was no word of theirs.
     func learn(_ lessons: [Done.Lesson], at taught: Date = Date()) {
         guard taught > wordsForgotten else { return }
         for lesson in lessons {
             var records = ownWords.contains { $0.lowercased() == lesson.instead } ? ["-" + lesson.instead] : []
-            let known = NSSpellChecker.shared.checkSpelling(of: lesson.word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
-            if lesson.restored || !known, !ownWords.contains(lesson.word) { records.append(lesson.word) }
+            let theirs = App.isKnown(lesson.word) ? lesson.restored : !App.isTypo(lesson.word)
+            if theirs, !ownWords.contains(lesson.word) { records.append(lesson.word) }
             for text in records { wordFile?.append(Typing.Record(date: Date(), context: "", text: text), began: taught) }
             if !records.isEmpty { ownWords = App.words(ownWords + records) }
         }

@@ -199,3 +199,9 @@ private func make(_ before: String, _ reading: String, keys: Int? = nil, settled
         #expect(pasted.follow(before: "something else entirely ", after: "", pasted: true).isEmpty && pasted.text == "something else entirely ")
     }
 }
+
+@Test func oneSlipIsAKeyWrongMissingExtraOrSwapped() {
+    #expect(Fix.oneSlip("ws", "was") && Fix.oneSlip("you'rer", "you're") && Fix.oneSlip("teh", "the") && Fix.oneSlip("wprld", "World"))
+    #expect(!Fix.oneSlip("priya", "pray") && !Fix.oneSlip("jiwon", "gown") && !Fix.oneSlip("same", "same") && !Fix.oneSlip("ab", "ba c"))
+    #expect(Fix.oneSlip("", "a") && !Fix.oneSlip("abcd", "badc"))
+}

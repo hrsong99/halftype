@@ -1481,6 +1481,9 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(app.ownWords.isEmpty, "a lesson still on its way when they were forgotten")
         app.learn([word])
         #expect(app.ownWords == ["jiwon"])
+        app.learn([Done.Lesson(word: "ws", instead: "as", restored: true), Done.Lesson(word: "zorvathel", instead: "zorva", restored: true), Done.Lesson(word: "caret", instead: "cart", restored: true)])
+        #expect(app.ownWords == ["jiwon", "zorvathel", "caret"], "a typo one slip from a real word isn't theirs")
+        #expect(App.isTypo("you'rer") && App.isTypo("teh") && !App.isTypo("kubectl") && !App.isTypo("caret"))
     }
     @Test func learntWordsAreReadBackInOrderLessThoseTakenBack() {
         #expect(App.words(["jiwon", "kubectl", "-jiwon", "Priya", "priya"]) == ["kubectl", "priya"])

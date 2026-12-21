@@ -176,6 +176,16 @@ public struct Fix: Equatable, Sendable {
 
     /// A word without its case and punctuation.
     public static func bare(_ word: String) -> String { word.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    /// One slip apart, case aside: a key wrong, missing or extra, or two keys swapped. A word one slip from a real one is a typo of it.
+    public static func oneSlip(_ a: String, _ b: String) -> Bool {
+        let a = Array(a.lowercased()), b = Array(b.lowercased())
+        guard a != b, abs(a.count - b.count) <= 1 else { return false }
+        let start = zip(a, b).prefix { $0 == $1 }.count
+        if a.count != b.count { return (a.count > b.count ? a : b).enumerated().filter { $0.offset != start }.map(\.element) == (a.count > b.count ? b : a) }
+        if a[(start + 1)...] == b[(start + 1)...] { return true }
+        return start + 1 < a.count && a[start] == b[start + 1] && a[start + 1] == b[start] && a[(start + 2)...] == b[(start + 2)...]
+    }
 }
 
 private extension CollectionDifference.Change {
