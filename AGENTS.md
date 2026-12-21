@@ -47,5 +47,6 @@ A menu-bar Mac app: inline Korean and English suggestions from a local model. Re
 - AX on our own window (Try It) is answered in-process on the asking thread, and SwiftUI crashes off main: read through `AX.get` (`docs/ui.md`, Traps).
 - The 0.3 s Tab hold (`KeyTap.State.held`) is for Tabs that outrun a streaming or clipped suggestion, not for our panel's AX moves (that is `GhostPanel.accessibilityID`). facc6e6 removed it with the other fix, and rapid Tabs in Try It typed a tab again.
 - ggml asserts if a model is still loaded at exit: the app must unload on quit.
+- `llama_context_params` with `n_outputs_max = 0` allocates a full `n_batch × vocab × 4 B` logits buffer (~512 MB on Gemma's 262k vocab; +1.29 GB Metal on multi-seq contexts): cap `n_outputs_max` and `n_ubatch`, and use Q8_0 KV + Flash Attention.
 - Automatic tests don't reach Chromium's composition or real Tab. After any change to accepting or reading, run `docs/live-test.md`.
 - An agent can run most of `docs/live-test.md` itself, but only once John says he's away, and never typing into an app he works in: how, in its last section.
