@@ -304,6 +304,7 @@ private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0
     #expect(start.keys < line.count - 8 && "the meeting is at noon".hasPrefix(start.text.lowercased()), "\(start)")
     #expect(fix(rest + "at teh office ", after: "\n" + start.text).map { (start.text + $0).lowercased() }?.hasPrefix("the meeting is at noon tomorrow at the office") == true)
     #expect(fix("Priya ships it ")?.hasPrefix("Priya ships it") == true, "what's right stays, capitals too")
+    #expect(fix("hahahahahahahahahahahahahahahahahaha ")?.lowercased().hasPrefix("hahahahahahahahahahahahahahahahahaha") == true, "30+ letter run never crashes")
     #expect(fix("한글") == nil, "not keys")
     // Likely right as soon as its space is typed, but not at a full stop, which may be inside an address.
     func likely(_ typed: String) -> Fix.Reading? {
@@ -325,6 +326,27 @@ private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0
     #expect(fix(line) == nil, "unloaded: a fix never loads the model by itself")
     #expect(run(engine, "Hello my", " fr") != nil)
     #expect(fix(line) != nil)
+}
+
+@Test(needsModel) func switchesBetweenAccurateAndFastFixerModels() throws {
+    let fastPath = ProcessInfo.processInfo.environment["HALFTYPE_FAST_FIX_MODEL"] ?? modelPath!
+    let engine = try Engine(modelPath: modelPath!)
+    defer { engine.unload() }
+    func fix(_ typed: String) -> String? {
+        let read = Read(), done = DispatchSemaphore(value: 0)
+        engine.fix(typed, after: "\n") { read.last = $0; done.signal() }
+        done.wait()
+        return read.last?.ending?.text
+    }
+    // Accurate (same model)
+    #expect(fix("teh meetign is at noon tomorow ")?.lowercased().hasPrefix("the meeting is at noon tomorrow") == true)
+    // Switch to Fast dedicated model without unloading suggestions
+    engine.setFixModel(fastPath)
+    #expect(run(engine, "Hello my", " fr") != nil)
+    #expect(fix("see you tomorow ")?.lowercased().hasPrefix("see you tomorrow") == true)
+    // Switch back to Accurate (nil)
+    engine.setFixModel(nil)
+    #expect(fix("see you tomorow ")?.lowercased().hasPrefix("see you tomorrow") == true)
 }
 
 /// What fixing costs suggestions: invented lines typed at 110 ms a key, each key asking as `Watcher` does, with and without a fix read along.

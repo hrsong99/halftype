@@ -6,7 +6,7 @@
 
 The two keys: Tab takes the next word, Shift-Tab the whole suggestion, and a wrong one goes as you keep typing. The suggestions are ones Halftype gives in everyday use. Across whole messages, at the defaults, it saves about a fifth of keystrokes in English ([below](#why-its-different)). It's drawn by [`scripts/demo.sh`](scripts/demo.sh) with the app's own suggestion layout, not screen-recorded.
 
-**Fix Typos As You Type (beta, off by default):** type as fast and loosely as you like in English, and slips are put right as you go, most as the word ends, while suggestions go on as before. Undo or retype a wrong one and it learns the word. On one person's loose typing (577 words, 34% of them wrong as typed), 5% were left wrong, against 20% with the Mac's own autocorrect ([how it was measured](bench/garble/results/2026-12-19.md)). Turn it on under Suggestions. It needs Gemma 4 E2B or Kanana 1.5, and about 600 MB more memory while you type.
+**Fix Typos As You Type (beta, off by default):** type as fast and loosely as you like in English, and slips are put right as you go, most as the word ends, while suggestions go on as before. Undo or retype a wrong one and it learns the word. On one person's loose typing (577 words, 34% of them wrong as typed), ~7% were left wrong, against 20% with the Mac's own autocorrect ([how it was measured](bench/garble/results/2026-12-21-10x.md)). Turn it on under Suggestions, and choose **Accurate** (uses Gemma 4 E2B or Kanana 1.5, ~82 MB more GPU memory, 0 MB download, best on names and unusual words) or **Fast** (downloads a 105 MB SmolLM2 135M model, ~122 MB GPU memory, ~5x faster and works with Qwen 3.5 too).
 
 ## Install
 

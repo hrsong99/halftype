@@ -902,11 +902,41 @@ private struct SuggestionsPage: View {
             Row(title: "Length", note: app.length == .short ? "Ends sooner, so more of it is right." : "Goes on further, so a Tab can take more.") {
                 Choice(selection: $app.length, [(.long, "Long"), (.short, "Short")])
             }
-            let fixNote = !app.modelFixes ? "Needs Gemma 4 E2B or Kanana 1.5: choose one under Models."
+            let fixNote = !app.modelFixes && !app.fixesTyping ? "Needs Gemma 4 E2B, Kanana 1.5, or Fast mode (105 MB)."
                 : app.fixesTyping ? "English only. Wrong? Undo or retype it, and it learns the word." : "Type fast and loose: typos are put right as you go."
             Row(title: "Fix Typos As You Type", note: fixNote) {
                 Text("Beta").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 7).padding(.vertical, 2).background(Color.primary.opacity(0.07), in: Capsule())
-                Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden().disabled(!app.modelFixes && !app.fixesTyping)
+                Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden()
+            }
+            if app.fixesTyping {
+                let fast = ModelStore.fastFixer
+                let hasFast = app.store.has(fast)
+                let fetchingFast = app.downloading == fast.id
+                let modeNote: String = {
+                    if fetchingFast {
+                        return app.verifying ? "Checking \(fast.name)…" : "Downloading \(fast.name): \(Int(app.downloadFraction * 100))% of \(fast.sizeText)…"
+                    }
+                    switch app.fixMode {
+                    case .accurate:
+                        return app.modelFixes ? "Uses \(app.activeName). Best on names and unusual words."
+                            : "Needs Gemma 4 E2B or Kanana 1.5, or switch to Fast."
+                    case .fast:
+                        return hasFast ? "Uses a \(fast.sizeText) model. Much faster; weaker on unusual words."
+                            : "Downloads a \(fast.sizeText) model once."
+                    }
+                }()
+                Row(title: "Fixer Mode", note: modeNote) {
+                    if fetchingFast {
+                        Button("Cancel") { app.store.cancel() }.controlSize(.small)
+                    } else if app.fixMode == .fast && !hasFast {
+                        Button("Get \(fast.sizeText)") { app.fetchFastFixer() }.controlSize(.small)
+                    } else if hasFast && app.fixMode == .accurate {
+                        Button { app.deleteFastFixer() } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).foregroundStyle(.secondary).help("Delete \(fast.name) (\(fast.sizeText))")
+                    }
+                    Choice(selection: Binding(get: { app.fixMode }, set: { app.chooseFixMode($0) }), [(.accurate, "Accurate"), (.fast, "Fast")])
+                }
+                .padding(.leading, 16)
             }
             if !app.ownWords.isEmpty {
                 Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {

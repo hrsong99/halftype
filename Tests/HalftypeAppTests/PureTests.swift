@@ -2038,6 +2038,25 @@ final class FakeServer: URLProtocol {
         app.activePath = app.store.path(ModelStore.models[0]).path
         #expect(app.modelLine == ModelStore.models[0].name)
     }
+    @Test func fastFixerModeDownloadsWithoutReplacingMainModel() throws {
+        #expect(ModelStore.fastFixer.sizeText == "105 MB")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("halftype-fastfix-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (mockStore, _) = store()
+        let app = App(tap: FakeTap(), store: mockStore)
+        let wasFixes = app.fixesTyping, wasMode = app.fixMode
+        defer { app.fixesTyping = wasFixes; app.fixMode = wasMode }
+        let mainPath = mockStore.path(ModelStore.models[0]).path
+        app.activePath = mainPath
+        var opened = false
+        app.makeEngine = { _, _ in opened = true; return nil }
+        app.fetchFastFixer()
+        app.store.cancel()
+        // Completing a fast-fixer fetch must wire the fixer without reopening/replacing the suggestion model.
+        app.modelChanged(.ready)
+        #expect(app.activePath == mainPath && !opened)
+    }
     @Test func theLineSaysWhyAndNotSureReadsAsWorking() {
         func line(trusted: Bool = true, active: Bool = true, obstacle: KeyTap.Obstacle? = nil, ready: Bool = true, _ why: Watcher.Why) -> String? {
             App.line(trusted: trusted, active: active, obstacle: obstacle, ready: ready, why: why)
@@ -2296,11 +2315,17 @@ final class FakeServer: URLProtocol {
 
     @Test func fixTypos() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (name, model, on, words) in [("off", 0, false, []), ("on", 0, true, ["kubectl", "Siobhan", "jiwon"]), ("qwen", 1, false, [])] as [(String, Int, Bool, [String])] {
+        for (name, model, on, mode, words) in [
+            ("off", 0, false, App.FixMode.accurate, []),
+            ("on", 0, true, App.FixMode.accurate, ["kubectl", "Siobhan", "jiwon"]),
+            ("fast", 0, true, App.FixMode.fast, ["kubectl", "Siobhan", "jiwon"]),
+            ("qwen", 1, false, App.FixMode.accurate, []),
+        ] as [(String, Int, Bool, App.FixMode, [String])] {
             let app = app { $0.trusted = true; $0.activePath = $0.store.path(ModelStore.models[model]).path; $0.learn(words.map { .init(word: $0, instead: "x", restored: true) }) }
-            let was = app.fixesTyping
+            let wasOn = app.fixesTyping, wasMode = app.fixMode
             app.fixesTyping = on
-            defer { app.fixesTyping = was }
+            app.fixMode = mode
+            defer { app.fixesTyping = wasOn; app.fixMode = wasMode }
             try onScreen("18-fix-typos-\(name)", Root(app: app, page: .suggestions), CGSize(width: 860, height: 600))
         }
     }

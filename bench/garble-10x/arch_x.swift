@@ -1257,10 +1257,11 @@ final class ArchXFixer {
         let priorMargin: Float = maxOut <= 6 ? 10.5 : 14.0
         let missP = price.miss, nearP = price.near, extraP = price.extra
 
-        lexBytes.withUnsafeBufferPointer { lbBuf in
-            c0Min.withUnsafeBufferPointer { c0P in
-                c1Min.withUnsafeBufferPointer { c1P in
-                    for len in minL...maxL {
+        if minL <= maxL {
+            lexBytes.withUnsafeBufferPointer { lbBuf in
+                c0Min.withUnsafeBufferPointer { c0P in
+                    c1Min.withUnsafeBufferPointer { c1P in
+                        for len in minL...maxL {
                         let list = lexByLen[len]
                         let lenDiffCost: Float = len < L ? Float(L - len) * extraP : (len > L ? Float(len - L) * price.repeated : 0)
                         if lenDiffCost > maxCostCap { continue }
@@ -1302,6 +1303,7 @@ final class ArchXFixer {
                     }
                 }
             }
+        }
         }
 
         // 3. Also check dynamic context words (proper names / jargon / brands mentioned in conversation above!)

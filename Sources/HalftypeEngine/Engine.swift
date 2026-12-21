@@ -43,8 +43,10 @@ public final class Engine: @unchecked Sendable {
     private var model: OpaquePointer?
     private var ctx: OpaquePointer?
     private var vocab: Vocab?
-    /// Made at the first fix, over the same weights. Nil too for a model that can't, which `fixes` then remembers.
+    /// Made at the first fix, over the same weights (Accurate) or an optional tiny model (Fast). Nil too for a model that can't, which `fixes` remembers.
     private var fixer: Fixer?, fixes = true
+    private var fixModelPath: String?
+    private var fixModel: OpaquePointer?
     /// The tokens in the model's memory right now.
     private var cached: [llama_token] = []
     /// False when the memory can't drop a suffix (recurrent state, as in Qwen 3.5). `checkpoint` then stands in for it.
@@ -97,12 +99,34 @@ public final class Engine: @unchecked Sendable {
 
     public func cancelFix() { latestFix.add(1, ordering: .sequentiallyConsistent) }
 
+    /// Switches the typo fixer between the loaded suggestion model (`nil`, Accurate) and a dedicated tiny GGUF (`path`, Fast)
+    /// without reloading the main model.
+    public func setFixModel(_ path: String?) {
+        latestFix.add(1, ordering: .sequentiallyConsistent)
+        queue.async { [self] in
+            guard path != fixModelPath else { return }
+            fixModelPath = path
+            releaseFixer()
+            fixes = true
+        }
+    }
+
     private func stepFix(_ id: Int, _ keys: [UInt8], _ context: String, _ onResult: @escaping @Sendable (Fix.Answer?) -> Void) {
         guard latestFix.load(ordering: .sequentiallyConsistent) == id, !closed.load(ordering: .sequentiallyConsistent) else { return }
         // A suggestion loads the model, and reports if it can't.
         guard fixes, let model else { return onResult(nil) }
         if fixer == nil {
-            fixer = Fixer(model: model)
+            if let fPath = fixModelPath {
+                var mp = llama_model_default_params()
+                mp.n_gpu_layers = -1
+                if let fm = llama_model_load_from_file(fPath, mp) {
+                    fixModel = fm
+                    fixer = Fixer(model: fm)
+                }
+                if fixer == nil { releaseFixer() }
+            } else {
+                fixer = Fixer(model: model)
+            }
             fixes = fixer != nil
         }
         guard let fixer else { return onResult(nil) }
@@ -129,11 +153,17 @@ public final class Engine: @unchecked Sendable {
         unload()
     }
 
-    private func release() {
+    private func releaseFixer() {
         fixer = nil  // Before the model it reads with.
+        if let fixModel { llama_model_free(fixModel); self.fixModel = nil }
+    }
+
+    private func release() {
+        releaseFixer()
         if let ctx { llama_free(ctx) }
         if let model { llama_model_free(model) }
         (ctx, model, vocab, cached, checkpoint) = (nil, nil, nil, [], nil)
+        fixes = true
         applied.withLock { $0 = nil }
     }
 

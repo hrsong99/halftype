@@ -14,8 +14,20 @@ final class ModelStore: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
         var fixes = true
         var id: String { file }
         var url: URL { URL(string: "https://huggingface.co/\(repo)/resolve/main/\(file)")! }
-        var sizeText: String { String(format: "%.1f GB", Double(size) / 1e9) }
+        var sizeText: String {
+            size < 500_000_000 ? "\(Int((Double(size) / 1e6).rounded())) MB" : String(format: "%.1f GB", Double(size) / 1e9)
+        }
     }
+
+    /// Optional dedicated tiny model for Fast typo-fixing mode (Apache-2.0). Kept out of `models` so it isn't picked for suggestions.
+    static let fastFixer = Model(
+        name: "SmolLM2 135M",
+        note: "Tiny, fast typo fixer.",
+        file: "SmolLM2-135M.Q4_K_M.gguf",
+        sha256: "127c52bae983b2d0de09c60d6292743e3239e44239bbe8ccb8cf3241513ff5a0",
+        repo: "mradermacher/SmolLM2-135M-GGUF",
+        size: 105_454_016
+    )
 
     /// First is the default. Notes come from the measurements in docs/measuring.md.
     static let models = [

@@ -51,7 +51,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     private var glyphs: (plain: NSImage, marked: NSImage)?
     private var shownIcon: Icon?
     static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Halftype")
-    let store = ModelStore(directory: App.support)
+    let store: ModelStore
     /// Counts only, for the Stats page. Each typed key counts, so it's written at most every 10 s, and at quit.
     @Published var tally = App.tallyFile.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(Tally.self, from: $0) } ?? Tally() {
         didSet {
@@ -258,12 +258,44 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func pruneTyping() {
         if let months = keepTyping.months, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) { typing?.prune(before: cutoff) }
     }
+    /// How Fix Typos As You Type runs: over the loaded suggestion model (0 MB extra, best on names/unusual words)
+    /// or over the tiny 105 MB SmolLM2 135M model (much faster, weaker on unusual words, works even with Qwen 3.5).
+    enum FixMode: String, CaseIterable, Sendable { case accurate, fast }
     /// Fixes sloppy typing as you go (`Watcher.fixes`). A beta, off by default: it changes what you typed without asking.
     @Published var fixesTyping = UserDefaults.standard.bool(forKey: "fixesTyping") {
-        didSet { UserDefaults.standard.set(fixesTyping, forKey: "fixesTyping"); rebind() }
+        didSet {
+            UserDefaults.standard.set(fixesTyping, forKey: "fixesTyping")
+            rebind()
+        }
     }
+    @Published var fixMode = FixMode(rawValue: UserDefaults.standard.string(forKey: "fixMode") ?? "") ?? .accurate {
+        didSet {
+            UserDefaults.standard.set(fixMode.rawValue, forKey: "fixMode")
+            engine?.setFixModel(activeFixModelPath)
+            rebind()
+        }
+    }
+    /// UI action when the user picks Accurate or Fast in Settings: fetches the 105 MB model once if needed.
+    func chooseFixMode(_ mode: FixMode) {
+        fixMode = mode
+        if mode == .fast && !store.has(ModelStore.fastFixer) && !store.isBusy { fetchFastFixer() }
+    }
+    /// Non-nil when Fast mode is selected and its 105 MB model is downloaded.
+    var activeFixModelPath: String? { fixMode == .fast && store.has(ModelStore.fastFixer) ? store.path(ModelStore.fastFixer).path : nil }
     /// Nil for a model of the user's own, which is asked and may say nothing.
     var modelFixes: Bool { activePath.flatMap { path in ModelStore.models.first { store.path($0).path == path } }?.fixes ?? true }
+
+    func fetchFastFixer() {
+        guard !store.has(ModelStore.fastFixer), !store.isBusy else { return }
+        store.fetch(ModelStore.fastFixer)
+    }
+
+    func deleteFastFixer() {
+        guard downloading != ModelStore.fastFixer.id else { return }
+        if fixMode == .fast { fixMode = .accurate }
+        store.delete(ModelStore.fastFixer)
+        objectWillChange.send()
+    }
     /// Where a line is code or a command, every name looks like a slip. By hand: "developer tools", the category an app gives itself, takes in chats
     /// with coding agents, which are prose.
     static let codeApps: Set<String> = ["com.apple.dt.Xcode", "com.apple.Terminal", "com.googlecode.iterm2", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
@@ -336,9 +368,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
 
     func isActive(_ model: ModelStore.Model) -> Bool { ready && activePath == store.path(model).path }
 
-    /// The tap is a fake in tests.
-    init(tap: KeyTap = KeyTap()) {
+    /// The tap and store can be fakes in tests.
+    init(tap: KeyTap = KeyTap(), store: ModelStore = ModelStore(directory: App.support)) {
         self.tap = tap
+        self.store = store
     }
 
     static func fileName(_ path: String) -> String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }
@@ -510,7 +543,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             watcher.unbind(binding: binding)
             return
         }
-        watcher.fixes.store(fixesTyping && !App.writesCode(front.bundleIdentifier ?? ""), ordering: .relaxed)
+        watcher.fixes.store(fixesTyping && (modelFixes || activeFixModelPath != nil) && !App.writesCode(front.bundleIdentifier ?? ""), ordering: .relaxed)
         binding += 1
         watcher.bind(pid: front.processIdentifier, binding: binding)
     }
@@ -556,7 +589,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         case .ready:
             downloading = nil
             verifying = false
-            if afterFetch != .nothing { open(store.path(store.current).path, remember: afterFetch == .loadAndRemember) }
+            if store.current.id == ModelStore.fastFixer.id {
+                engine?.setFixModel(activeFixModelPath)
+                rebind()
+                objectWillChange.send()
+            } else if afterFetch != .nothing {
+                open(store.path(store.current).path, remember: afterFetch == .loadAndRemember)
+            }
         case .cancelled:
             downloading = nil
             verifying = false
@@ -598,6 +637,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
                 activePath = path
                 practicing = false
                 self.engine = engine as? Engine
+                self.engine?.setFixModel(activeFixModelPath)
                 if !ModelStore.models.contains(where: { store.path($0).path == path }), !ownPaths.contains(path) { ownPaths.append(path) }
                 if remember { customModel = path == store.path(ModelStore.models[0]).path ? nil : path }
                 installed = id
