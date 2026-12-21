@@ -6,7 +6,7 @@
 
 Run it after any change to `AX.select`, `KeyTap.Swap`, the watcher's `follow` (what counts as just typed) or `onFixed`, `Fix.Line` (what goes in, and what may change again) or how the caret's index is read.
 
-**Passed** (20 December 2026, Chromium in ego lite, commit 15ac06c, and again on 6249147, which 0.1.23 is, 27 s): all nine editors at 60 ms a key, and three of them at 25 ms and in bursts of three with no gap, through the real key tap with a stand-in for the model. 15 runs, 75 fixes in between the keys, none refused, no letter lost or out of place; each held the keys for 4 to 25 ms. A selection the page doesn't confirm is given up after about 0.2 s with the caret back and the text untouched.
+**Passed** (20 December 2026, Chromium in ego lite, commit 15ac06c, again on 6249147, which 0.1.23 is, and on 8ea1afe, with fixes shown as the word ends, 26 s): all nine editors at 60 ms a key, and three of them at 25 ms and in bursts of three with no gap, through the real key tap with a stand-in for the model. 15 runs, 75 fixes in between the keys, none refused, no letter lost or out of place; each held the keys for 4 to 25 ms. A selection the page doesn't confirm is given up after about 0.2 s with the caret back and the text untouched.
 
 What only this check found: macOS drops key code 127 before a tap sees it, a fix could be armed twice, and a burst was taken for a paste. Native apps (Notes, Mail) aren't covered.
 
