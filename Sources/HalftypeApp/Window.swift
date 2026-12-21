@@ -21,12 +21,12 @@ struct Root: View {
     }
 
     enum Page: String, CaseIterable, Identifiable {
-        case field = "Try It", stats = "Stats", models = "Models", suggestions = "Suggestions", apps = "Apps", general = "General"
+        case field = "Try It", stats = "Stats", models = "Models", suggestions = "Suggestions", vibeTyping = "Vibe Typing", apps = "Apps", general = "General"
         var id: Self { self }
         var symbol: String {
             switch self {
             case .field: "play"; case .stats: "chart.bar"; case .models: "square.stack.3d.up"; case .suggestions: "text.cursor"
-            case .apps: "square.grid.2x2"; case .general: "gearshape"
+            case .vibeTyping: "bolt"; case .apps: "square.grid.2x2"; case .general: "gearshape"
             }
         }
     }
@@ -68,6 +68,7 @@ struct Root: View {
         case .stats: StatsPage(app: app)
         case .models: ModelsPage(app: app)
         case .suggestions: SuggestionsPage(app: app)
+        case .vibeTyping: VibeTypingPage(app: app)
         case .apps: AppsPage(app: app)
         case .general: GeneralPage(app: app)
         }
@@ -887,7 +888,6 @@ private struct AppsPage: View {
 /// How much it suggests, and how you take it.
 private struct SuggestionsPage: View {
     @ObservedObject var app: App
-    @State private var wordsStay = false
     var body: some View {
         Plain(title: "Suggestions", note: "How much it suggests, and how you take it.") {
             // One line, for the choice made, not a sentence for every choice (docs/design/settings-pages round 2, B).
@@ -902,49 +902,6 @@ private struct SuggestionsPage: View {
             Row(title: "Length", note: app.length == .short ? "Ends sooner, so more of it is right." : "Goes on further, so a Tab can take more.") {
                 Choice(selection: $app.length, [(.long, "Long"), (.short, "Short")])
             }
-            let fixNote = !app.modelFixes && !app.fixesTyping ? "Needs Gemma 4 E2B, Kanana 1.5, or Fast mode (105 MB)."
-                : app.fixesTyping ? "English only. Wrong? Undo or retype it, and it learns the word." : "Type fast and loose: typos are put right as you go."
-            Row(title: "Fix Typos As You Type", note: fixNote) {
-                Text("Beta").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 7).padding(.vertical, 2).background(Color.primary.opacity(0.07), in: Capsule())
-                Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden()
-            }
-            if app.fixesTyping {
-                let fast = ModelStore.fastFixer
-                let hasFast = app.store.has(fast)
-                let fetchingFast = app.downloading == fast.id
-                let modeNote: String = {
-                    if fetchingFast {
-                        return app.verifying ? "Checking \(fast.name)…" : "Downloading \(fast.name): \(Int(app.downloadFraction * 100))% of \(fast.sizeText)…"
-                    }
-                    switch app.fixMode {
-                    case .accurate:
-                        return app.modelFixes ? "Uses \(app.activeName). Best on names and unusual words."
-                            : "Needs Gemma 4 E2B or Kanana 1.5, or switch to Fast."
-                    case .fast:
-                        return hasFast ? "Uses a \(fast.sizeText) model. Much faster; weaker on unusual words."
-                            : "Downloads a \(fast.sizeText) model once."
-                    }
-                }()
-                Row(title: "Fixer Mode", note: modeNote) {
-                    if fetchingFast {
-                        Button("Cancel") { app.store.cancel() }.controlSize(.small)
-                    } else if app.fixMode == .fast && !hasFast {
-                        Button("Get \(fast.sizeText)") { app.fetchFastFixer() }.controlSize(.small)
-                    } else if hasFast && app.fixMode == .accurate {
-                        Button { app.deleteFastFixer() } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).foregroundStyle(.secondary).help("Delete \(fast.name) (\(fast.sizeText))")
-                    }
-                    Choice(selection: Binding(get: { app.fixMode }, set: { app.chooseFixMode($0) }), [(.accurate, "Accurate"), (.fast, "Fast")])
-                }
-                .padding(.leading, 16)
-            }
-            if !app.ownWords.isEmpty {
-                Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
-                    Button("Forget All") { wordsStay = !app.forgetWords() }
-                }
-                .help(app.ownWords.reversed().joined(separator: ", "))
-                .padding(.leading, 16)
-            }
             // Under its title at full width, as System Settings' Appearance: beside it, three tiles crush the title in a small window.
             VStack(alignment: .leading, spacing: 8) {
                 Text("Tab Motion")
@@ -952,6 +909,55 @@ private struct SuggestionsPage: View {
             }
             .padding(.vertical, 12)
             // No rows for the keys: Try It always shows them (John, 2026-11-13).
+        }
+    }
+}
+
+/// Type fast and loose — mash keys and Halftype turns them into what you meant.
+private struct VibeTypingPage: View {
+    @ObservedObject var app: App
+    @State private var wordsStay = false
+    var body: some View {
+        Plain(title: "Vibe Typing", note: "Type fast and loose — mash keys and Halftype turns them into what you meant.") {
+            let onNote = !app.modelFixes && !app.fixesTyping ? "Needs Gemma 4 E2B, Kanana 1.5, or Fast mode (105 MB)."
+                : app.fixesTyping ? "English only. Wrong? Undo or retype it, and it learns the word." : "English only. Words are put right as you go."
+            Row(title: "Vibe Typing", note: onNote) {
+                Text("Beta").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 7).padding(.vertical, 2).background(Color.primary.opacity(0.07), in: Capsule())
+                Toggle("", isOn: $app.fixesTyping).toggleStyle(.switch).controlSize(.small).tint(.primary).labelsHidden()
+            }
+            let fast = ModelStore.fastFixer
+            let hasFast = app.store.has(fast)
+            let fetchingFast = app.downloading == fast.id
+            let modeNote: String = {
+                if fetchingFast {
+                    return app.verifying ? "Checking \(fast.name)…" : "Downloading \(fast.name): \(Int(app.downloadFraction * 100))% of \(fast.sizeText)…"
+                }
+                switch app.fixMode {
+                case .accurate:
+                    return app.modelFixes ? "Uses \(app.activeName). Best on names and unusual words."
+                        : "Needs Gemma 4 E2B or Kanana 1.5, or switch to Fast."
+                case .fast:
+                    return hasFast ? "Uses a \(fast.sizeText) model. Much faster; weaker on unusual words."
+                        : "Downloads a \(fast.sizeText) model once."
+                }
+            }()
+            Row(title: "Mode", note: modeNote) {
+                if fetchingFast {
+                    Button("Cancel") { app.store.cancel() }.controlSize(.small)
+                } else if app.fixMode == .fast && !hasFast {
+                    Button("Get \(fast.sizeText)") { app.fetchFastFixer() }.controlSize(.small)
+                } else if hasFast && app.fixMode == .accurate {
+                    Button { app.deleteFastFixer() } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Delete \(fast.name) (\(fast.sizeText))")
+                }
+                Choice(selection: Binding(get: { app.fixMode }, set: { app.chooseFixMode($0) }), [(.accurate, "Accurate"), (.fast, "Fast")])
+            }
+            if !app.ownWords.isEmpty {
+                Row(title: "Your Words", note: wordsStay ? "Couldn't delete them. Try again, or remove words.sealed in Application Support." : "Never changed: " + app.ownWords.reversed().prefix(6).joined(separator: ", ") + (app.ownWords.count > 6 ? " and \(app.ownWords.count - 6) more" : "")) {
+                    Button("Forget All") { wordsStay = !app.forgetWords() }
+                }
+                .help(app.ownWords.reversed().joined(separator: ", "))
+            }
         }
     }
 }

@@ -2326,7 +2326,7 @@ final class FakeServer: URLProtocol {
             app.fixesTyping = on
             app.fixMode = mode
             defer { app.fixesTyping = wasOn; app.fixMode = wasMode }
-            try onScreen("18-fix-typos-\(name)", Root(app: app, page: .suggestions), CGSize(width: 860, height: 600))
+            try onScreen("18-fix-typos-\(name)", Root(app: app, page: .vibeTyping), CGSize(width: 860, height: 600))
         }
     }
 
