@@ -260,7 +260,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     }
     func applySaving() {
         watcher.saves.store(savesTyping && typing != nil, ordering: .relaxed)
-        watcher.savesHistory.store(savesHistory && fixesTyping, ordering: .relaxed)
+        watcher.savesHistory.store(savesHistory, ordering: .relaxed)  // Only where Vibe Typing runs: the watcher checks.
     }
     func pruneTyping() {
         if let months = keepTyping.months, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) { typing?.prune(before: cutoff) }
@@ -272,7 +272,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     @Published var fixesTyping = UserDefaults.standard.bool(forKey: "fixesTyping") {
         didSet {
             UserDefaults.standard.set(fixesTyping, forKey: "fixesTyping")
-            applySaving()
             rebind()
         }
     }

@@ -509,7 +509,7 @@ final class Watcher: @unchecked Sendable {
         guard saves.load(ordering: .relaxed), pid != getpid() else { return visit = nil }
         let text = field.before + field.after
         let typed = typed
-        // Only where Vibe Typing runs: not in code editors.
+        // Only where Vibe Typing runs: on, and not in code editors.
         let history = savesHistory.load(ordering: .relaxed) && fixes.load(ordering: .relaxed)
         guard var v = visit else { return visit = FieldVisit(text, keys: typed, history: history) }
         // Emptied, as when a message is sent: the visit ends with what it held just before. T3 holds a newline when empty.
