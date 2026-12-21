@@ -47,10 +47,11 @@ final class Watcher: @unchecked Sendable {
     private var process = Priming.Process(pid: 0, launched: nil)
     private var context: String?
     /// Saved typing: told on this queue what a visit to a field added, with its prompt. Set once, before binding; `saves` turns it on.
-    var onVisit: ((_ context: String, _ text: String, _ began: Date) -> Void)?
+    var onVisit: ((_ context: String, _ text: String, _ typed: String?, _ began: Date) -> Void)?
     let saves = Atomic<Bool>(false)
-    /// This field since it was focused or last emptied: its text then and at the latest read, and the keys typed so far (`typed`).
-    private var visit: (arrival: String, latest: String, keys: Int, began: Date, seen: Int, pasted: Bool)?
+    /// This field since it was focused or last emptied: its text then and at the latest read, the keys typed so far (`typed`), and Vibe Typing's
+    /// fixes in it, nil once edited over.
+    private var visit: (arrival: String, latest: String, keys: Int, began: Date, seen: Int, pasted: Bool, swaps: [Visit.Swap]?)?
     private var suggestion: (anchor: String, text: String)?
     /// The ⌃⌥ card for `suggestion`, made only while `peeking`. Typed text, so in memory only.
     private var peek: Peek?
@@ -144,7 +145,13 @@ final class Watcher: @unchecked Sendable {
         tap.onFixed = { [weak self] swap, done in
             self?.queue.async {
                 guard let self else { return }
-                if done { self.done?.settle(swap.settles) } else { self.refusals += 1 }
+                if done {
+                    self.done?.settle(swap.settles)
+                    // Only this field's: a callback late past a focus change mustn't add another field's fix to this visit.
+                    if swap.pid == self.pid, let focused = self.focused, CFEqual(swap.field, focused) {
+                        self.visit?.swaps?.append(Visit.Swap(at: swap.before.count, old: swap.old, new: swap.new))
+                    }
+                } else { self.refusals += 1 }
                 self.dropFix()  // A read still out was asked about the line before this.
             }
         }
@@ -490,14 +497,15 @@ final class Watcher: @unchecked Sendable {
         guard saves.load(ordering: .relaxed), pid != getpid() else { return visit = nil }
         let text = field.before + field.after
         let typed = typed
-        guard let v = visit else { return visit = (text, text, typed, Date(), typed, false) }
+        guard let v = visit else { return visit = (text, text, typed, Date(), typed, false, []) }
         // Emptied, as when a message is sent: the visit ends with what it held just before. T3 holds a newline when empty.
         if text.allSatisfy(\.isWhitespace) {
             endVisit()
-            visit = (text, text, typed, Date(), typed, false)
+            visit = (text, text, typed, Date(), typed, false, [])
         } else if text != v.latest {
             let pasted = v.pasted || Visit.pasted(Visit.added(from: v.latest, to: text)?.text ?? "", keys: typed - v.seen)
-            visit = (v.arrival, text, v.keys, v.began, typed, pasted)
+            // Nil for good once the writer edits over a fix: what they erased must never come back as typed.
+            visit = (v.arrival, text, v.keys, v.began, typed, pasted, v.swaps.flatMap { Visit.typed(text, undoing: $0) == nil ? nil : $0 })
         }
     }
 
@@ -508,7 +516,9 @@ final class Watcher: @unchecked Sendable {
         guard let v = visit else { return }
         visit = nil
         guard saves.load(ordering: .relaxed), !v.pasted, let onVisit, let added = Visit.added(from: v.arrival, to: v.latest), Visit.keeps(added.text, keys: typed - v.keys) else { return }
-        onVisit(Visit.context(screen: context ?? "", before: added.before), added.text, v.began)
+        // A fix in what was there on arrival would pair text that isn't this visit's.
+        let asTyped = v.swaps.flatMap { swaps in swaps.allSatisfy { $0.at >= added.before.count } ? Visit.typed(v.latest, undoing: swaps) : nil }.flatMap { Visit.added(from: v.arrival, to: $0)?.text }
+        onVisit(Visit.context(screen: context ?? "", before: added.before), added.text, asTyped == added.text ? nil : asTyped, v.began)
     }
 
     /// Anything but a line end right after the caret means the ghost would sit on top of it.

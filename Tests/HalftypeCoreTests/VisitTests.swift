@@ -39,3 +39,14 @@ import Testing
         #expect(Visit.context(screen: String(repeating: "x", count: 2000), before: "ok").count == Prompt.windowChars)
     }
 }
+
+@Test func whatAVisitWasTypedAsTakesVibeTypingsFixesBack() {
+    let swaps = [Visit.Swap(at: 3, old: "teh wrold ", new: "the world "), Visit.Swap(at: 13, old: "q and a", new: "and a")]
+    #expect(Visit.typed("so the world and a lot", undoing: swaps) == "so teh wrold q and a lot")
+    #expect(Visit.typed("so the world q and a lot", undoing: swaps) == "so teh wrold q and a lot", "one undone, or never read, is as typed already")
+    #expect(Visit.typed("so the earth and a lot", undoing: swaps) == nil, "edited over: no pair rather than a wrong one")
+    #expect(Visit.typed("so", undoing: swaps) == nil)
+    #expect(Visit.typed("same", undoing: []) == "same")
+    #expect(Visit.Swap(at: 3, old: "teh wr", new: "the wr") == Visit.Swap(at: 3, old: "teh", new: "the"), "keys typed since the read aren't part of the fix")
+    #expect(Visit.typed("so", undoing: [Visit.Swap(at: -1, old: "a", new: "b")]) == nil)
+}

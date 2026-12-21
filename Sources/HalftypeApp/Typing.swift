@@ -11,6 +11,8 @@ final class Typing: @unchecked Sendable {
         /// The prompt it trains on (`Visit.context`): the screen's text before the field, then the field's before the added text.
         var context: String
         var text: String
+        /// With Vibe Typing on: `text` as it was typed, before its fixes went in, when one did and is still there. To measure and improve it by.
+        var typed: String? = nil
     }
 
     /// The key's Keychain item. Tests pass their own key.

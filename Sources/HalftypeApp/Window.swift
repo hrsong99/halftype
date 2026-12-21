@@ -651,7 +651,7 @@ private struct SavedTyping: View {
     }
 
     /// On hover only: onboarding doesn't mention it (John, 2026-11-11).
-    static let explained = "If you get Personal Model, it learns from what you've already written, so it's good from day one. Kept: what you add to a field, with the text on screen before it. Never passwords, paused apps or pastes. Encrypted with a key in your Keychain; sent only for a training you start."
+    static let explained = "If you get Personal Model, it learns from what you've already written, so it's good from day one. Kept: what you add to a field, with the text on screen before it, and with Vibe Typing on, how you typed it before its fixes. Never passwords, paused apps or pastes. Encrypted with a key in your Keychain; sent only for a training you start."
 
     private var note: String {
         if failed { return "Couldn't delete all of it. Try again, or remove the .sealed files in Application Support." }
@@ -679,6 +679,7 @@ private struct SavedTyping: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(record.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
                     Text(record.text).textSelection(.enabled)
+                    if let typed = record.typed { Text("Typed: " + typed).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled) }
                     if !record.context.isEmpty {
                         Text(record.context.suffix(200)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                     }

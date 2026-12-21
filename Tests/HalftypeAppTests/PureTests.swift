@@ -1151,6 +1151,23 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(armed() != nil, "suggestions go on from the fixed line")
         #expect(model.lines.withLock { $0.last } == ["\nso the world", " is round"], "what has settled is context, not read again")
     }
+    @Test func aSentMessageKeepsWhatItWasTypedAsBeforeVibeTypingFixedIt() async {
+        let (watcher, _) = await fixing(["teh": "the", "wrold": "world"])
+        defer { watcher.hideNow() }
+        let saved = Mutex<[String?]>([])
+        watcher.onVisit = { _, text, typed, _ in saved.withLock { $0 += [text, typed] } }
+        watcher.saves.store(true, ordering: .relaxed)
+        await put("", watcher)
+        await type("so teh wrold is round", watcher)
+        #expect(text == "so the world is round")
+        await put("", watcher)  // sent
+        #expect(saved.withLock { $0 } == ["so the world is round", "so teh wrold is round"])
+        await type("so teh wrold is", watcher)
+        await put("so ", watcher)  // erased back over the fixes
+        await type("she arrived", watcher)
+        await put("", watcher)
+        #expect(saved.withLock { $0 }.suffix(2) == ["so she arrived", nil], "what was erased never comes back as typed")
+    }
     @Test func aLikelyFixGoesInAtTheSpaceAndMayChangeOnceMore() async {
         let (watcher, model) = await fixing(["teh": "the", "wether": "whether"])
         defer { watcher.hideNow() }
@@ -1473,7 +1490,7 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
     @Test func aSentMessageIsSavedOnceWithWhatWasAboveIt() async {
         let saved = Mutex<[String]>([])
         let watcher = watcher(Field(before: ""), completer: nil)
-        watcher.onVisit = { context, text, _ in saved.withLock { $0.append(context + "|" + text) } }
+        watcher.onVisit = { context, text, _, _ in saved.withLock { $0.append(context + "|" + text) } }
         watcher.saves.store(true, ordering: .relaxed)
         watcher.scheduleUpdate()
         await watcher.settle()
