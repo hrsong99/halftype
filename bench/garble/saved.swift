@@ -9,7 +9,7 @@ import Foundation
 import Security
 
 struct Edit: Codable { var ms: Int, at: Int, old: String, new: String, fix: Bool }
-struct Record: Codable { var date: Date, context: String, text: String, typed: String?, history: [Edit]? }
+struct Record: Codable { var date: Date, context: String, text: String, typed: String?, history: [Edit]?, ended: String? }
 struct Line: Encodable { var round = "app", context: String, keys: [[Float]], meant: String }
 
 let home = FileManager.default.homeDirectoryForCurrentUser

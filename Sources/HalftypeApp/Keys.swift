@@ -83,6 +83,8 @@ class KeyTap: @unchecked Sendable {
         var strayed = 0
         /// `pending` is a fix's, whose old text is selected for a moment.
         var selected = false
+        /// When the last fix went in, for why a visit ended (`Watcher.endVisit`).
+        var fixedAt: Date?
         /// The live tap, and the run loop of its thread once that has started.
         var port: CFMachPort?
         var loop: CFRunLoop?
@@ -256,6 +258,7 @@ class KeyTap: @unchecked Sendable {
             s.held = (swap.pid, Date() + s.holdFor)
             // Reads while it lands are on the way to the whole.
             (s.pending, s.selected) = ((swap.before, swap.before + swap.new), true)
+            s.fixedAt = Date()
             s.recent = swap.before.suffix(Fix.recent) + swap.new
             s.typed += swap.new.count  // The writer's words, or a fix would pass for a paste.
         }

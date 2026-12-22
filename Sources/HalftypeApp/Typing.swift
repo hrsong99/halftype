@@ -16,6 +16,8 @@ final class Typing: @unchecked Sendable {
         /// did and is still there; and every change to the field in the visit, erased text included.
         var typed: String? = nil
         var history: [Visit.Edit]? = nil
+        /// With those: why the visit ended (`Watcher.End`) and how long after its last fix, as one message too often comes in pieces.
+        var ended: String? = nil
     }
 
     /// The key's Keychain item. Tests pass their own key.

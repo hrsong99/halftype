@@ -681,7 +681,7 @@ private struct SavedTyping: View {
                     Text(record.text).textSelection(.enabled)
                     if let typed = record.typed { Text("Typed: " + typed).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled) }
                     if let history = record.history, !history.isEmpty {
-                        Text("History: " + history.map { ($0.fix ? "fix " : "") + ($0.old.isEmpty ? "+" + $0.new : $0.new.isEmpty ? "−" + $0.old : $0.old + " → " + $0.new) }.joined(separator: " · "))
+                        Text("History: " + history.map { ($0.fix ? "fix " : "") + ($0.old.isEmpty ? "+" + $0.new : $0.new.isEmpty ? "−" + $0.old : $0.old + " → " + $0.new) }.joined(separator: " · ") + (record.ended.map { " · ended: " + $0 } ?? ""))
                             .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
                     }
                     if !record.context.isEmpty {

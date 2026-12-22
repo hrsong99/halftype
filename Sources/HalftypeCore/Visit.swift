@@ -26,10 +26,12 @@ public enum Visit {
         return Edit(ms: ms, at: start, old: String(a[start..<(a.count - end)]), new: String(d[start..<(d.count - end)]))
     }
 
-    /// Whether a change takes out only text added since `arrival`, which the field said when the visit began and says `latest` now.
+    /// Whether a change takes out only text added since `arrival`, which the field said when the visit began and says `latest` now. A field of
+    /// only blanks had none to take: T3 holds a newline when empty, and the first letter typed takes its place. Not once the span added holds some of
+    /// `arrival`, typed around: there's no telling which of it goes.
     public static func within(_ edit: Edit, typedOver arrival: String, _ latest: String) -> Bool {
-        guard !edit.old.isEmpty else { return true }
-        guard let added = Visit.edit(from: arrival, to: latest) else { return false }
+        if edit.old.isEmpty || arrival.allSatisfy(\.isWhitespace) { return true }
+        guard let added = Visit.edit(from: arrival, to: latest), added.old.isEmpty else { return false }
         return edit.at >= added.at && edit.at + edit.old.count <= added.at + added.new.count
     }
 

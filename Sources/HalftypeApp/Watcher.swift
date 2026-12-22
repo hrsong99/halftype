@@ -62,6 +62,8 @@ final class Watcher: @unchecked Sendable {
         var ms: Int { Int(Date().timeIntervalSince(began) * 1000) }
     }
     private var visit: FieldVisit?
+    /// Why a visit ended, kept with its history. `rebound`: the same app watched afresh. `unfocused`: nothing has focus now.
+    enum End: String { case sent, refocused, unfocused, rebound, left }
     private var suggestion: (anchor: String, text: String)?
     /// The ⌃⌥ card for `suggestion`, made only while `peeking`. Typed text, so in memory only.
     private var peek: Peek?
@@ -202,7 +204,7 @@ final class Watcher: @unchecked Sendable {
     /// Queue.
     private func attach(pid: pid_t, binding: Int) {
         self.binding = binding
-        detach()
+        detach(pid == self.pid ? .rebound : .left)
         let app = AXUIElementCreateApplication(pid)
         var created: AXObserver?
         let callback: AXObserverCallback = { _, element, name, refcon in
@@ -229,7 +231,7 @@ final class Watcher: @unchecked Sendable {
     func unbind(binding: Int = 0) {
         queue.async { [self] in
             self.binding = binding
-            detach()
+            detach(.left)
         }
     }
 
@@ -249,10 +251,10 @@ final class Watcher: @unchecked Sendable {
 
     private var refcon: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
 
-    private func detach() {
+    private func detach(_ end: End) {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
         (app, observer, focused) = (nil, nil, nil)
-        forget()
+        forget(end)
         record(.unreadable)
     }
 
@@ -307,7 +309,7 @@ final class Watcher: @unchecked Sendable {
             last = nil  // Hidden for this notification, with nothing else to bring it back.
         } else {
             if let focused { AX.own(focused) { for name in Self.fieldNotifications { AXObserverRemoveNotification(observer, focused, name as CFString) } } }
-            forget()
+            forget(now == nil ? .unfocused : .refocused)
             focused = now
         }
         // Asked again of the same element, as a field can become editable in place. Adding twice is refused, harmlessly.
@@ -353,8 +355,8 @@ final class Watcher: @unchecked Sendable {
     }
 
     /// Everything tied to the focused field.
-    private func forget() {
-        endVisit()
+    private func forget(_ end: End) {
+        endVisit(end)
         completer?.cancel()
         request += 1
         (context, suggestion, peek, last) = (nil, nil, nil, nil)
@@ -514,7 +516,7 @@ final class Watcher: @unchecked Sendable {
         guard var v = visit else { return visit = FieldVisit(text, keys: typed, history: history) }
         // Emptied, as when a message is sent: the visit ends with what it held just before. T3 holds a newline when empty.
         if text.allSatisfy(\.isWhitespace) {
-            endVisit()
+            endVisit(.sent)
             visit = FieldVisit(text, keys: typed, history: history)
         } else if let edit = Visit.edit(from: v.latest, to: text, ms: v.ms) {
             v.pasted = v.pasted || Visit.pasted(edit.new, keys: typed - v.seen)
@@ -531,15 +533,18 @@ final class Watcher: @unchecked Sendable {
     private var typed: Int { tap.state.withLock { $0.typed } }
 
     /// shortcut: a visit open at quit is lost, as the queue may be held by a hung host then; save on a timer if that loses much.
-    private func endVisit() {
+    private func endVisit(_ end: End) {
         guard var v = visit else { return }
         visit = nil
         if !savesHistory.load(ordering: .relaxed) { (v.swaps, v.history) = (nil, nil) }  // Turned off during the visit: nothing of it.
         guard saves.load(ordering: .relaxed), !v.pasted, let onVisit, let added = Visit.added(from: v.arrival, to: v.latest), Visit.keeps(added.text, keys: typed - v.keys) else { return }
-        // A fix in what was there on arrival would pair text that isn't this visit's.
-        let asTyped = v.swaps.flatMap { swaps in swaps.allSatisfy { $0.at >= added.before.count } ? Visit.typed(v.latest, undoing: swaps) : nil }.flatMap { Visit.added(from: v.arrival, to: $0)?.text }
+        // A fix this visit just before the end may be what ended it.
+        let fixed = tap.state.withLock { $0.fixedAt }.flatMap { $0 < v.began ? nil : ", \(Int(Date().timeIntervalSince($0) * 1000)) ms after a fix" } ?? ""
+        // A fix reaching into what was there on arrival, as in a word begun before it, holds text that isn't this visit's.
+        if v.history?.contains(where: { $0.fix && $0.at < added.before.count }) == true { (v.swaps, v.history) = (nil, nil) }
+        let asTyped = v.swaps.flatMap { Visit.typed(v.latest, undoing: $0) }.flatMap { Visit.added(from: v.arrival, to: $0)?.text }
         onVisit(Typing.Record(date: Date(), context: Visit.context(screen: context ?? "", before: added.before), text: added.text,
-                              typed: asTyped == added.text ? nil : asTyped, history: v.history), v.began)
+                              typed: asTyped == added.text ? nil : asTyped, history: v.history, ended: v.history == nil ? nil : end.rawValue + fixed), v.began)
     }
 
     /// Anything but a line end right after the caret means the ghost would sit on top of it.

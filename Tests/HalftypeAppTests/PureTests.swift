@@ -1154,8 +1154,8 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
     @Test func aSentMessageKeepsWhatItWasTypedAsBeforeVibeTypingFixedIt() async {
         let (watcher, _) = await fixing(["teh": "the", "wrold": "world"])
         defer { watcher.hideNow() }
-        let saved = Mutex<[String?]>([]), history = Mutex<[Visit.Edit]>([])
-        watcher.onVisit = { record, _ in saved.withLock { $0 += [record.text, record.typed] }; history.withLock { $0 = record.history ?? [] } }
+        let saved = Mutex<[String?]>([]), history = Mutex<[Visit.Edit]>([]), ended = Mutex<String?>(nil)
+        watcher.onVisit = { record, _ in saved.withLock { $0 += [record.text, record.typed] }; ended.withLock { $0 = record.ended }; history.withLock { $0 = record.history ?? [] } }
         watcher.saves.store(true, ordering: .relaxed)
         watcher.savesHistory.store(true, ordering: .relaxed)
         await put("", watcher)
@@ -1163,10 +1163,14 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         #expect(text == "so the world is round")
         await put("", watcher)  // sent
         #expect(saved.withLock { $0 } == ["so the world is round", "so teh wrold is round"])
-        print("HIST1", history.withLock { $0 }.map { "\($0.at)|\($0.old)|\($0.new)|\($0.fix)" })
         func history_() -> [String] { history.withLock { $0 }.map { "\($0.at) \($0.old)>\($0.new)" + ($0.fix ? " fix" : "") } }
         #expect(history_() == ["0 >so teh wrold ", "4 eh>he fix", "4 eh>he", "13 >is ", "8 ro>or fix", "8 ro>or", "16 >round"], "typed, fixed, and seen")
-        #expect(history.withLock { $0 }.filter(\.fix).map { $0.old + ">" + $0.new } == ["teh wrold>the world"] || history.withLock { $0 }.contains(where: \.fix), "what it fixed is there")
+        #expect(ended.withLock { $0 }?.hasPrefix("sent, ") == true)
+        await put("", after: "\n", watcher)  // T3's empty box: the first letter takes the newline's place.
+        host.now.withLock { $0.field = Field(before: "") }
+        await type("so teh wrold is", watcher)
+        await put("", watcher)
+        #expect(saved.withLock { $0 }.suffix(2) == ["so the wrold is", "so teh wrold is"] && !history_().isEmpty, "from an empty box that holds a newline")
         await type("so teh wrold is", watcher)
         await put("so ", watcher)  // erased back over the fixes
         await type("she arrived", watcher)
@@ -1177,6 +1181,43 @@ final class ClosingCompleter: Completer, @unchecked Sendable {
         await type("so teh wrold is", watcher)
         await put("", watcher)
         #expect(saved.withLock { $0 }.suffix(2) == ["so the wrold is", nil] && history_().isEmpty, "nothing more once it's off, from that moment")
+    }
+    @Test func aRecordSaysWhenFocusLeftAsAFixWentIn() async {
+        let (watcher, _) = await fixing(["teh": "the"])
+        defer { watcher.hideNow() }
+        let ended = Mutex<[String?]>([]), nudge = tap.nudge
+        watcher.onVisit = { record, _ in ended.withLock { $0.append(record.ended) } }
+        watcher.saves.store(true, ordering: .relaxed)
+        watcher.savesHistory.store(true, ordering: .relaxed)
+        await put("", watcher)
+        tap.nudge = { nudge(); watcher.unbind() }
+        await type("so teh wrold is", watcher)
+        let why = ended.withLock { $0 }
+        #expect(why.count == 1 && why[0]?.hasPrefix("left, ") == true && why[0]?.hasSuffix(" ms after a fix") == true, "\(why)")
+    }
+    @Test func aFixReachingIntoTextFromBeforeTheVisitLeavesNoHistory() async {
+        let (watcher, _) = await fixing(["pasw": "pose"])
+        defer { watcher.hideNow() }
+        let records = Mutex<[Typing.Record]>([])
+        watcher.onVisit = { record, _ in records.withLock { $0.append(record) } }
+        watcher.saves.store(true, ordering: .relaxed)
+        await type("ask pa", watcher)
+        watcher.savesHistory.store(true, ordering: .relaxed)
+        watcher.saves.store(false, ordering: .relaxed)  // Ends the visit without a record, so the next begins mid-word.
+        watcher.redraw()
+        await watcher.settle()
+        watcher.saves.store(true, ordering: .relaxed)
+        watcher.redraw()
+        await watcher.settle()
+        tap.nudge = { [self] in  // The field is left before a read sees the fix.
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: KeyTap.fixKey, keyDown: true)!
+            event.setIntegerValueField(.eventSourceUserData, value: KeyTap.fixEvent)
+            _ = tap.handle(.keyDown, event, post: insert)
+            watcher.unbind()
+        }
+        await type("sw is here now", watcher)
+        let last = records.withLock { $0.last }
+        #expect(last != nil && last?.typed == nil && last?.history == nil && last?.ended == nil, "\(String(describing: last))")
     }
     @Test func aLikelyFixGoesInAtTheSpaceAndMayChangeOnceMore() async {
         let (watcher, model) = await fixing(["teh": "the", "wether": "whether"])

@@ -63,4 +63,7 @@ import Testing
     let erase = Visit.Edit(ms: 0, at: 8, old: "teh", new: "")
     #expect(Visit.within(erase, typedOver: "Notes:\n", "Notes:\nso teh") && Visit.within(Visit.Edit(ms: 0, at: 0, old: "", new: "x"), typedOver: "a", "a"))
     #expect(!Visit.within(Visit.Edit(ms: 0, at: 0, old: "Notes:\nso", new: "ok"), typedOver: "Notes:\n", "Notes:\nso teh"), "text from before the visit")
+    #expect(Visit.within(Visit.edit(from: "\n", to: "s")!, typedOver: "\n", "\n"), "the newline an empty box holds isn't text")
+    #expect(!Visit.within(Visit.edit(from: " old", to: "old")!, typedOver: " old", " old"), "a blank beside text from before is part of it")
+    #expect(!Visit.within(Visit.edit(from: "so old now", to: "so now")!, typedOver: "old", "so old now"), "text from before, typed around, then taken out")
 }
