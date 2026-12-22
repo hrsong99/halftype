@@ -58,6 +58,14 @@ Neither had a better engine. Their shared advice, to set the prices from real ty
 - **A word list and edit distance, then rerank:** fails on names and on spaces in the wrong place. Not tested.
 - **How a fix reaches the screen:** at a pause, shown under the caret, Tab takes it (Astra), tried first; or by itself one word behind (Fable), as a Tab after every pause was in the way. That took 1 to 2 s to show, so now it goes in as the word ends and may change once more.
 
+## Overeager fixes (22 December 2026): `q and a` lost its `q`, `q&a` became `Q`
+
+Measured with Gemma 4 E2B on one person's real typing (577 words), `dev.tsv` at sloppy, and 90 invented lines with `q`, `q&a`, `qna` and lone letters. Only the first idea held:
+- **A symbol typed with Shift is never a stray key: kept.** `q&a` was read as `q` plus two stray keys. Invented lines typed cleanly: 84 of 90 right, now 90. Real typing and `dev.tsv`: unchanged.
+- **An extra key costs more unless it's beside a key typed next to it: tested, dropped.** Real typing went from 8.9% to 12.6% wrong, `dev.tsv` from 12.3% to 15.1%: real stray keys are often nowhere near.
+- **Never drop a one- or two-letter word: tested, dropped.** Real typing went from 8.9% to 10.2% wrong, and the lost `q`s weren't saved: two extra keys at the start of a word drop it as well.
+- **The model can rate a word left as typed no lower than an unknown word (10 to 16 nats): tested, dropped.** SmolLM2 on real typing went from 10.2% to 11.4–17.1% wrong. A fixed floor can't tell a meant `qna` from a garbled word, so it keeps both.
+
 ## Trust
 
 - The garbling is a guess at how people slip, and a wrong one: real slips are mostly extra keys. Trust real typing over it.

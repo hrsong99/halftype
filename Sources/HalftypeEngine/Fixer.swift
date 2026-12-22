@@ -187,6 +187,10 @@ final class Fixer {
     static func lower(_ c: UInt8) -> UInt8 { (65...90).contains(c) ? c + 32 : c }
     private static func isAlpha(_ c: UInt8) -> Bool { (65...90).contains(c) || (97...122).contains(c) }
     private static func isDigit(_ c: UInt8) -> Bool { (48...57).contains(c) }
+    /// " # $ % & ( ) * + < > @ ^ _ { | } ~
+    static func isShiftedSymbol(_ c: UInt8) -> Bool {
+        switch c { case 34, 35, 36, 37, 38, 40, 41, 42, 43, 60, 62, 64, 94, 95, 123, 124, 125, 126: return true; default: return false }
+    }
     private static func isTrailPunct(_ c: UInt8) -> Bool { c == 46 || c == 44 || c == 33 || c == 63 || c == 59 || c == 58 }
     private static func plain(_ text: some Sequence<UInt8>) -> [UInt8] {
         text.map(lower).filter { $0 == 32 || isLetter($0) || isDigit($0) }
@@ -214,9 +218,11 @@ final class Fixer {
             let n = slice.count
             let m = pe - ps
             guard n > 0 && m > 0 else { return .infinity }
+            // A symbol typed with Shift (q&a, @dana) is never a slip: no reading may drop it.
+            let held = slice.firstIndex(where: Fixer.isShiftedSymbol) ?? n, symbol = held < n
             var curWays: [(used: Used, cost: Float)] = [(Used(), 0)]
-            if n >= 2 && price.extra <= budget { curWays.append((Used(j: 1, mask: 0), price.extra)) }
-            if n >= 3 && 2 * price.extra <= budget { curWays.append((Used(j: 2, mask: 0), 2 * price.extra)) }
+            if n >= 2 && held > 0 && price.extra <= budget { curWays.append((Used(j: 1, mask: 0), price.extra)) }
+            if n >= 3 && held > 1 && 2 * price.extra <= budget { curWays.append((Used(j: 2, mask: 0), 2 * price.extra)) }
             var nextWays: [(used: Used, cost: Float)] = []
             nextWays.reserveCapacity(16)
             let nearF = Fixer.nearFlat, farF = Fixer.farFlat
@@ -250,6 +256,7 @@ final class Fixer {
                             let dist = k - u.j
                             var jCost: Float = 0
                             if dist > 0 {
+                                if symbol && (u.j..<k).contains(where: { !u.has($0) && Fixer.isShiftedSymbol(slice[$0]) }) { continue }
                                 let skipped = dist - (u.mask & ((1 << UInt32(dist)) - 1)).nonzeroBitCount
                                 let jumpCost = lateP + Float(max(0, skipped - 1)) * placeP
                                 jCost = min(jumpCost, Float(skipped) * extraP)
@@ -276,7 +283,7 @@ final class Fixer {
                 }
             }
             var best: Float = .infinity
-            for w in curWays {
+            for w in curWays where !symbol || !(w.used.j..<n).contains(where: { !w.used.has($0) && Fixer.isShiftedSymbol(slice[$0]) }) {
                 let left = n - w.used.count
                 let total = w.cost + Float(left) * extraP
                 if total < best { best = total }
@@ -1174,7 +1181,7 @@ final class Fixer {
                                 prior: m.unigramLP - m.cost, isExact: false,
                                 needLeadSpace: needLeadSpace, firstCapHint: firstCap, singleLex: m))
         }
-        if w1.count <= 2 && w2.count >= 2 {
+        if w1.count <= 2 && w2.count >= 2 && !w1.contains(where: Fixer.isShiftedSymbol) {
             let dropC = Float(w1.count + 1) * price.extra
             if dropC <= 12.0 {
                 for m in generateSingleWord(w2, maxOut: 3, maxCostCap: max(0.5, 12.0 - dropC), includeExact: true) {
@@ -1184,7 +1191,7 @@ final class Fixer {
                 }
             }
         }
-        if w2.count <= 2 && w1.count >= 2 {
+        if w2.count <= 2 && w1.count >= 2 && !w2.contains(where: Fixer.isShiftedSymbol) {
             let dropC = Float(w2.count + 1) * price.extra
             if dropC <= 12.0 {
                 for m in generateSingleWord(w1, maxOut: 3, maxCostCap: max(0.5, 12.0 - dropC), includeExact: true) {
