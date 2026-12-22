@@ -9,7 +9,7 @@ The app already forces a suggestion to fit the half-typed word (`Constraint`). T
     log P(text | what came before) - the price of explaining the keys
 
 - **P(text)** is the Halftype model's own, token by token. No word list.
-- **The price** is per letter, in nats: the right key 0, a neighbour's 4, one two keys away 7, a missing key 5, an extra key 4, a key out of order 0.7 plus 1.5 for each place it is late. The space is a key like any other, so `th ecat` needs no special case. Set by hand, checked on `dev.tsv`, one set for every level.
+- **The price** is per letter, in nats: the right key 0, a neighbour's 4, one two keys away 7, a missing key 5, an extra key 4 (never a symbol typed with Shift, so `q&a` stays), a key out of order 0.7 plus 1.5 for each place it is late. The space is a key like any other, so `th ecat` needs no special case. Set by hand, checked on `dev.tsv`, one set for every level.
 - **The search** keeps the 8 best texts for each number of keys explained, so scores compare like with like. A token that jumps further at a better score rules out the half-words it passes, never the other way round: half-words used to rule out the whole word ("i fdinally" never got to try "finally"). Each text is one llama.cpp sequence, and all of them go through the model in one batch. When keys come faster than it reads, the next read takes all that came.
 
 The idea is Naimer Keyboard's (CREDITS.md). Its licence is noncommercial, so this was written from its docs: no code and no tables from it.
@@ -47,7 +47,9 @@ To see if a line reads the same every time, repeat a `.jsonl` of that line alone
 - **Key times aren't needed:** the order of the keys does as well on real typing (18 words wrong of 577, 19 with the real times), so the app reads the field's text and logs no keys. Times were taken out of the decoder on 20 December, with the same readings; a word's letters pressed all at once (the chord rows in `results/`) did need them, and nobody types so.
 - **Gemma and Kanana are close. Qwen 3.5 0.8B is less accurate and slower:** its recurrent state doesn't batch in llama.cpp (p95 lag 1 s at fast).
 
-## Ideas weighed (19 December 2026, two advisors asked cold: GPT-6.3 Astra and Claude Fable 5.2)
+## Ideas tested
+
+### 19 December 2026: two advisors asked cold (GPT-6.3 Astra and Claude Fable 5.2)
 
 Neither had a better engine. Their shared advice, to set the prices from real typing, held: see below.
 
@@ -58,13 +60,14 @@ Neither had a better engine. Their shared advice, to set the prices from real ty
 - **A word list and edit distance, then rerank:** fails on names and on spaces in the wrong place. Not tested.
 - **How a fix reaches the screen:** at a pause, shown under the caret, Tab takes it (Astra), tried first; or by itself one word behind (Fable), as a Tab after every pause was in the way. That took 1 to 2 s to show, so now it goes in as the word ends and may change once more.
 
-## Overeager fixes (22 December 2026): `q and a` lost its `q`, `q&a` became `Q`
+### 22 December 2026: overeager fixes (`q and a` lost its `q`, `q&a` became `Q`)
 
 Measured with Gemma 4 E2B on one person's real typing (577 words), `dev.tsv` at sloppy, and 90 invented lines with `q`, `q&a`, `qna` and lone letters. Only the first idea held:
 - **A symbol typed with Shift is never a stray key: kept.** `q&a` was read as `q` plus two stray keys. Invented lines typed cleanly: 84 of 90 right, now 90. Real typing and `dev.tsv`: unchanged.
 - **An extra key costs more unless it's beside a key typed next to it: tested, dropped.** Real typing went from 8.9% to 12.6% wrong, `dev.tsv` from 12.3% to 15.1%: real stray keys are often nowhere near.
 - **Never drop a one- or two-letter word: tested, dropped.** Real typing went from 8.9% to 10.2% wrong, and the lost `q`s weren't saved: two extra keys at the start of a word drop it as well.
 - **The model can rate a word left as typed no lower than an unknown word (10 to 16 nats): tested, dropped.** SmolLM2 on real typing went from 10.2% to 11.4–17.1% wrong. A fixed floor can't tell a meant `qna` from a garbled word, so it keeps both.
+- **Left open:** a typo next to a bracket or quote (`(teh`) is no longer fixed, as the `(` can't be dropped; stripping brackets and quotes like `. , ! ?` would fix it.
 
 ## Trust
 
