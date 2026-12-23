@@ -67,7 +67,7 @@ Measured with Gemma 4 E2B on one person's real typing (577 words), `dev.tsv` at 
 - **An extra key costs more unless it's beside a key typed next to it: tested, dropped.** Real typing went from 8.9% to 12.6% wrong, `dev.tsv` from 12.3% to 15.1%: real stray keys are often nowhere near.
 - **Never drop a one- or two-letter word: tested, dropped.** Real typing went from 8.9% to 10.2% wrong, and the lost `q`s weren't saved: two extra keys at the start of a word drop it as well.
 - **The model can rate a word left as typed no lower than an unknown word (10 to 16 nats): tested, dropped.** SmolLM2 on real typing went from 10.2% to 11.4–17.1% wrong. A fixed floor can't tell a meant `qna` from a garbled word, so it keeps both.
-- **Left open:** a typo next to a bracket or quote (`(teh`) is no longer fixed, as the `(` can't be dropped; stripping brackets and quotes like `. , ! ?` would fix it.
+- **Read a word beside `(` or `"` like any other, the mark a word of its own: tested 23 December, dropped.** `(teh` stays as typed; before 22 December it was fixed but lost its `(`. All but one of the invented typos came right in 14 lines of code. But in 360 pieces of one person's sent messages, each with a word opened by a mark (a few repeat), it changed 15, all for the worse: brackets and quotes mostly hold names, terms and scraps. Closing marks alone: 5 of 240, all worse. Sent text hides slips the writer put right, though the same pieces had others that were fixed.
 
 ## Trust
 
