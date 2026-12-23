@@ -794,6 +794,13 @@ import Testing
         #expect(TwoSetLayout.strokes("a") == nil)
         #expect(TwoSetLayout.strokes("?")?.first?.shift == true && TwoSetLayout.strokes(" ")?.first?.code == 49)
     }
+    /// Text sent as a key that's down is taken for its repeat and lost, as fixes right after an A were.
+    @Test func textIsNeverSentAsAKeyThatIsDown() {
+        #expect(Inserter.carrier { _ in false } == 0)
+        #expect(Inserter.carrier { $0 == 0 } == 1)
+        #expect(Inserter.carrier { $0 < 2 } == 2)
+    }
+
     @Test func chunksKeepCharactersWhole() {
         let family = "👨‍👩‍👧‍👦"
         let text = String(repeating: "한", count: 15) + family + "abc"

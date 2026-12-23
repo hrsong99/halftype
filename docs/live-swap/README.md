@@ -10,4 +10,6 @@ Run it after any change to `AX.select`, `KeyTap.Swap`, the watcher's `follow` (w
 
 What only this check found: macOS drops key code 127 before a tap sees it, a fix could be armed twice, and a burst was taken for a paste. Native apps (Notes, Mail) aren't covered.
 
+What it can't show: a key really held down. macOS marks a posted key as a repeat only when a finger is on that same key, not when a posted one is, and a repeat is dropped: fixes went out as key 0, A, so one that landed with A down lost its text (4 of 92 in real typing, 23 December 2026; `Inserter.carrier`). To see it, watch our own events' `keyboardEventAutorepeat` at the annotated session tap while someone types. This check passed again that day with the text sent as S, 75 fixes, none refused.
+
 Traps: a new browser can be in front while its page has no keyboard, so the check raises the page's window and waits for the page itself to say it has focus. Focus given through Accessibility leaves the caret at the start, so it presses ⌘↓. `HALFTYPE_SWAP_SECONDS` caps the time it may hold the keyboard (90).
