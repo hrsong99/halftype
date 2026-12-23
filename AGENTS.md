@@ -25,6 +25,7 @@ A menu-bar Mac app: inline Korean and English suggestions from a local model. Re
 - Window PNGs with no focus taken: `HALFTYPE_SHOTS=<dir> swift test --disable-keychain --filter WindowShots`. What they can't show, and the shots that can: `docs/ui.md`.
 - How a ghost sits in a web page, with no focus taken: `docs/live-fonts/README.md`, last section.
 - Release: write `docs/releases/<v>.md`, then `scripts/release.sh <v>` (refuses a dirty tree). From a worktree, signing, John's own copy: `~/Synced/tooling-notes/halftype-release.md`.
+- How Vibe Typing does in John's own typing ("check my recent writing"): `swift bench/garble/saved.swift` (the Keychain asks him), then judge each fix in the `.history.jsonl`. Delete both plain copies after.
 - Usage: `scripts/usage.sh` (GitHub download counts; the app sends nothing). Pricing and the early-bird list: `docs/pricing.md`.
 - Icon options and rebuilding `Resources/`: `docs/icon/README.md`.
 - Several sessions work in this checkout at once. Commit only your own files (`git commit -- <paths>`, never `-a`); if another session has uncommitted changes in a file you need, work in a separate worktree of `main` and leave theirs alone.
