@@ -622,7 +622,8 @@ import Testing
         return (swallowed, posted)
     }
     func unicode(_ events: [CGEvent]) -> String {
-        events.filter { $0.getIntegerValueField(.keyboardEventKeycode) == 0 && $0.type == .keyDown }.map {
+        events.filter { Inserter.carriers.contains(CGKeyCode($0.getIntegerValueField(.keyboardEventKeycode))) && $0.type == .keyDown }  // Not 0 alone: a finger may be on A as this runs.
+        .map {
             var length = 0, units = [UniChar](repeating: 0, count: 32)
             $0.keyboardGetUnicodeString(maxStringLength: 32, actualStringLength: &length, unicodeString: &units)
             return String(utf16CodeUnits: units, count: length)

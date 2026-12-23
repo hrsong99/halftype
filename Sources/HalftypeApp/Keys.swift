@@ -530,8 +530,9 @@ enum Inserter {
 
     /// Any key can carry our text, but one a finger is on can't: macOS marks ours as its repeat, and the app's press-and-hold drops it. A fix's
     /// selected text then goes to the next key typed. A letter, as macOS keeps codes it doesn't know (255) from apps.
+    static let carriers: [CGKeyCode] = [0, 1, 2]
     static func carrier(isDown: (CGKeyCode) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) }) -> CGKeyCode {
-        [0, 1, 2].first { !isDown($0) } ?? 0
+        carriers.first { !isDown($0) } ?? 0
     }
 
     /// No clipboard. Flags are cleared because Shift is still held after Shift-Tab.

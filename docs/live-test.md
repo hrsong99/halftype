@@ -109,6 +109,8 @@ F2. Type an unusual name the app changes, and undo it or type it again; then use
     **It stays this time, and it's listed in Your Words.**
 F3. Type `see you tomorow` and press Return at once.
     **It's sent with `tomorrow`.**
+F4. Type `teh apple` ten times, fast, by hand: posted keys can't show this (`docs/live-swap/README.md`).
+    **Every `the apple` is whole. None loses its `a`.**
 
 ## Web fonts: about 2 minutes
 Open `docs/live-fonts/page.html` in ego lite and in Safari. In each field, click the end of its text and type a word.
