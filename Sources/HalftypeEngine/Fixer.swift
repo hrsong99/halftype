@@ -1757,15 +1757,14 @@ final class Fixer {
             }
 
             // "that" is no slam dunk for "thats" while "that's", more than one token, could still beat it.
-            func couldWin(_ r: (parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int)) -> Bool {
-                r.parent.score + r.pLine.exactLogP(r.cand.tokens[0]) + r.cand.tailPrior - r.cand.cost > bestScore
+            func atBest(_ r: (parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int)) -> Float {
+                r.parent.score + r.pLine.exactLogP(r.cand.tokens[0]) + r.cand.tailPrior - r.cand.cost
             }
-            if !multiReqs.isEmpty && !((currClean && (best1?.wordLP ?? -99) >= -7.0 || currSlamDunk && !multiReqs.contains(where: couldWin)) && prevClean) {
+            if !multiReqs.isEmpty && !((currClean && (best1?.wordLP ?? -99) >= -7.0 || currSlamDunk && !multiReqs.contains { atBest($0) > bestScore }) && prevClean) {
                 var keptWord: [(parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int, ub: Float)] = []
                 var keptCross: [(parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int, ub: Float)] = []
                 for req in multiReqs {
-                    let lp0 = req.pLine.exactLogP(req.cand.tokens[0])
-                    let ub = req.parent.score + lp0 + req.cand.tailPrior - req.cand.cost
+                    let ub = atBest(req)
                     let keepExact = req.cand.isExact && req.parent.price == 0
                     if keepExact || ub > bestScore - fixer.margin {
                         if req.isCross { keptCross.append((req.parent, req.pLine, req.cand, true, req.keyStart, ub)) }
