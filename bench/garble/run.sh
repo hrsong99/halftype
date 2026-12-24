@@ -19,5 +19,5 @@ swiftc -O -swift-version 5 -F "$fw" -framework llama -Xlinker -rpath -Xlinker "$
 case "$1" in *.jsonl) set="$1";; *) set="$work/$1.tsv";; esac; shift; models=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do models+=("$1"); shift; done; [ $# -gt 0 ] && shift
 app="$HOME/Library/Application Support/Halftype"
-[ ${#models[@]} -gt 0 ] || models=("$app/Qwen3.5-0.8B-Q4_K_M.gguf" "$app/kanana-1.5-2.1b-base.Q4_K_M.gguf" "$app/gemma-4-E2B.Q4_K_M.gguf")
+[ ${#models[@]} -gt 0 ] || models=("$app/SmolLM2-135M.Q4_K_M.gguf" "$app/kanana-1.5-2.1b-base.Q4_K_M.gguf" "$app/gemma-4-E2B.Q4_K_M.gguf")
 for m in "${models[@]}"; do ${RUN_PREFIX:-} "$work/garble" "$m" "$set" "$@"; done
