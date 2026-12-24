@@ -305,6 +305,7 @@ private final class Read: @unchecked Sendable { var last: Fix.Answer?, count = 0
     #expect(fix(rest + "at teh office ", after: "\n" + start.text).map { (start.text + $0).lowercased() }?.hasPrefix("the meeting is at noon tomorrow at the office") == true)
     #expect(fix("Priya ships it ")?.hasPrefix("Priya ships it") == true, "what's right stays, capitals too")
     #expect(fix("the q&a starts at noon ")?.lowercased().hasPrefix("the q&a starts at noon") == true, "a symbol typed with Shift is never dropped")
+    for line in ["but im the one who broke it ", "hes the guy who told us "] { #expect(fix(line).map(Fix.bare) == Fix.bare(line), "a word without its apostrophe is read with it too") }
     #expect(fix("hahahahahahahahahahahahahahahahahaha ")?.lowercased().hasPrefix("hahahahahahahahahahahahahahahahahaha") == true, "30+ letter run never crashes")
     // Key-by-key rollback on an unlikely clean word ("as") must advance instead of looping, and still fix later typos.
     var field = ""

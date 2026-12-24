@@ -69,6 +69,14 @@ Measured with Gemma 4 E2B on one person's real typing (577 words), `dev.tsv` at 
 - **The model can rate a word left as typed no lower than an unknown word (10 to 16 nats): tested, dropped.** SmolLM2 on real typing went from 10.2% to 11.4–17.1% wrong. A fixed floor can't tell a meant `qna` from a garbled word, so it keeps both.
 - **Read a word beside `(` or `"` like any other, the mark a word of its own: tested 23 December, dropped.** `(teh` stays as typed; before 22 December it was fixed but lost its `(`. All but one of the invented typos came right in 14 lines of code. But in 360 pieces of one person's sent messages, each with a word opened by a mark (a few repeat), it changed 15, all for the worse: brackets and quotes mostly hold names, terms and scraps. Closing marks alone: 5 of 240, all worse. Sent text hides slips the writer put right, though the same pieces had others that were fixed.
 
+### 24 December 2026: words with an apostrophe left out (`im` became `I` or `in`)
+
+The list of words to try dropped doubles by their letters alone, so `im` and `I'm` were one word and only the first was scored. Without `I'm`, `I` could win. Now both are, and a one-token word no longer wins early while a longer reading (`that's`) could still beat it.
+- 324 invented lines (`im`, `dont`, `john's` and the like, typed cleanly), as the app fixes them. Left wrong or changed and put back: Gemma 4 E2B 17, now 9; SmolLM2 30, now 20.
+- 184 pieces of one person's sent messages with such words: Gemma keeps 6 more right, SmolLM2 3; none got worse. Real typing: the same words wrong, both models. `dev.tsv` at sloppy, 60 lines: one word worse of 536 with SmolLM2, the same with Gemma.
+- **A missing apostrophe costs less (1.5 to 0.5): not kept.** Fewer passing changes on SmolLM2, no more lines right in the end. At 0 `I'm` is lost, as a free reading counts as the typed word itself.
+- Still open, mostly SmolLM2: a name's `s` with no apostrophe (`johns car` became `John car`), names it doesn't know (`mina's` became `main's`), and `im the one` starting a line.
+
 ## Trust
 
 - The garbling is a guess at how people slip, and a wrong one: real slips are mostly extra keys. Trust real typing over it.

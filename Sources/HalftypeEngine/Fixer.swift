@@ -1019,7 +1019,7 @@ final class Fixer {
         var seen = Set<[UInt8]>()
 
         func add(_ c: PhraseCand) {
-            let key = Fixer.plain(c.displayBytes) + c.trailPunct
+            let key = c.displayBytes.map(Fixer.lower) + c.trailPunct  // "im" and "I'm" are two readings, each scored.
             if seen.insert(key).inserted { out.append(c) }
         }
 
@@ -1171,7 +1171,7 @@ final class Fixer {
         var seen = Set<[UInt8]>()
 
         func add(_ c: PhraseCand) {
-            let key = Fixer.plain(c.displayBytes) + c.trailPunct
+            let key = c.displayBytes.map(Fixer.lower) + c.trailPunct
             if seen.insert(key).inserted { out.append(c) }
         }
 
@@ -1756,7 +1756,11 @@ final class Fixer {
                 }
             }
 
-            if !multiReqs.isEmpty && !((currClean && (best1?.wordLP ?? -99) >= -7.0 || currSlamDunk) && prevClean) {
+            // "that" is no slam dunk for "thats" while "that's", more than one token, could still beat it.
+            func couldWin(_ r: (parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int)) -> Bool {
+                r.parent.score + r.pLine.exactLogP(r.cand.tokens[0]) + r.cand.tailPrior - r.cand.cost > bestScore
+            }
+            if !multiReqs.isEmpty && !((currClean && (best1?.wordLP ?? -99) >= -7.0 || currSlamDunk && !multiReqs.contains(where: couldWin)) && prevClean) {
                 var keptWord: [(parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int, ub: Float)] = []
                 var keptCross: [(parent: Hyp, pLine: Line, cand: PhraseCand, isCross: Bool, keyStart: Int, ub: Float)] = []
                 for req in multiReqs {
